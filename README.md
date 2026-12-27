@@ -11,7 +11,7 @@ Prediction-market platform: binary YES/NO markets, a central limit order book, i
 - `scripts/local-server.ts` local verification harness (not deployed).
 - `docs/screenshots/` desktop, tablet, and mobile renders.
 
-## Local development
+## Local development.
 ```
 npm install
 npm run typecheck
