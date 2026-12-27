@@ -3,6 +3,8 @@ import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useAsync } from "../lib/useAsync";
 import { dateTime, timeAgo } from "../lib/format";
+import { useTheme, type ThemePreference } from "../lib/theme";
+import { useSiteSettings } from "../lib/settings";
 import { Button, EmptyState, Field, Notice, Panel, Spinner } from "../lib/ui";
 import { useNavigate } from "react-router-dom";
 
@@ -11,6 +13,7 @@ export function Account() {
     <div className="grid gap-3 lg:grid-cols-2">
       <div className="flex flex-col gap-3">
         <ProfilePanel />
+        <AppearancePanel />
         <PasswordPanel />
       </div>
       <div className="flex flex-col gap-3">
@@ -88,6 +91,40 @@ function Check({ label, checked, onChange }: { label: string; checked: boolean; 
       <input type="checkbox" checked={checked} onChange={(e) => onChange(e.target.checked)} className="h-4 w-4 !p-0 accent-accent" />
       {label}
     </label>
+  );
+}
+
+function AppearancePanel() {
+  const { preference, resolved, setPreference } = useTheme();
+  const { settings } = useSiteSettings();
+  const options: { id: ThemePreference; label: string; hint: string }[] = [
+    { id: "light", label: "Light", hint: "Light background, dark text" },
+    { id: "dark", label: "Dark", hint: "Dark background, light text" },
+    { id: "system", label: "System", hint: "Follows your device setting" },
+  ];
+  return (
+    <Panel title="Appearance">
+      <div className="flex flex-col gap-3">
+        <div className="grid grid-cols-3 gap-1" role="radiogroup" aria-label="Theme">
+          {options.map((o) => (
+            <button
+              key={o.id}
+              type="button"
+              role="radio"
+              aria-checked={preference === o.id}
+              onClick={() => setPreference(o.id)}
+              className={`btn h-9 ${preference === o.id ? "btn-outline text-ink" : "btn-ghost"}`}
+            >
+              {o.label}
+            </button>
+          ))}
+        </div>
+        <p className="text-xs text-ink-3">
+          Currently showing: {resolved === "light" ? "Light" : "Dark"} theme. Your choice is saved on this device and applies across Oddly.
+          {settings ? ` The site default is ${settings.defaultTheme}.` : ""}
+        </p>
+      </div>
+    </Panel>
   );
 }
 

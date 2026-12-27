@@ -12,15 +12,28 @@ const MAX_FAILED_LOGINS = 8;
 const LOCK_MS = 15 * 60 * 1000;
 
 function normEmail(v: unknown): string {
-  const e = asString(v, "Email", 5, 254)!.toLowerCase();
-  if (!EMAIL_RE.test(e)) throw new HttpError(400, "Enter a valid email address.", "VALIDATION");
+  let raw: string;
+  try {
+    raw = asString(v, "Email", 5, 254)!;
+  } catch (e) {
+    if (e instanceof HttpError) throw new HttpError(e.status, e.message, e.code, "email");
+    throw e;
+  }
+  const e = raw.toLowerCase();
+  if (!EMAIL_RE.test(e)) throw new HttpError(400, "Enter a valid email address.", "VALIDATION", "email");
   return e;
 }
 
 function passwordRule(v: unknown): string {
-  const p = asString(v, "Password", 10, 200)!;
+  let p: string;
+  try {
+    p = asString(v, "Password", 10, 200)!;
+  } catch (e) {
+    if (e instanceof HttpError) throw new HttpError(e.status, e.message, e.code, "password");
+    throw e;
+  }
   if (!/[A-Za-z]/.test(p) || !/[0-9]/.test(p)) {
-    throw new HttpError(400, "Password must include a letter and a number.", "VALIDATION");
+    throw new HttpError(400, "Password must include a letter and a number.", "VALIDATION", "password");
   }
   return p;
 }
@@ -58,15 +71,46 @@ export async function register(req: Request, env: Env): Promise<Response> {
   const password = passwordRule(body.password);
   const username = asString(body.username, "Username", 3, 24, true);
   if (username && !/^[a-zA-Z0-9_]+$/.test(username)) {
-    throw new HttpError(400, "Username may only contain letters, numbers and underscores.", "VALIDATION");
+    throw new HttpError(400, "Username may only contain letters, numbers and underscores.", "VALIDATION", "username");
   }
-  const existing = await db.prepare("SELECT id, email_verified_at FROM users WHERE email = ?").bind(email).first<{ id: string; email_verified_at: number | null }>();
-  if (existing) {
-    return json({ ok: true, message: "If this email can be registered, a verification code has been sent." }, 202);
+  const verificationRequired = b(settings, "email_verification_required");
+  const existing = await db
+    .prepare("SELECT id, email_verified_at, status FROM users WHERE email = ?")
+    .bind(email)
+    .first<{ id: string; email_verified_at: number | null; status: string }>();
+  if (existing && existing.status !== "deleted") {
+    if (existing.email_verified_at) {
+      throw new HttpError(409, "An account with this email already exists. Log in instead, or reset your password if you forgot it.", "EMAIL_TAKEN", "email");
+    }
+    if (!verificationRequired) {
+      // An administrator has explicitly turned email verification off. Only in
+      // that state may an existing unverified account proceed: mark it verified
+      // (audited below through the reward/notice path) and let the owner sign in.
+      // The stored password is never changed by a registration attempt.
+      const at = now();
+      await db
+        .prepare("UPDATE users SET email_verified_at = ?, updated_at = ? WHERE id = ? AND email_verified_at IS NULL")
+        .bind(at, at, existing.id)
+        .run();
+      try {
+        await grantSignupReward(db, existing.id, settings);
+      } catch (e) {
+        console.error("signup reward failed", e instanceof Error ? e.message.slice(0, 200) : "unknown");
+      }
+      return json({ ok: true, verified: true, message: "Account created. You can now sign in." }, 201);
+    }
+    // Unverified account and verification is required: send a fresh code to the
+    // mailbox owner. The registration password is not applied to the old account.
+    const code = await issueCode(env, db, existing.id, "verify");
+    await deliverCode(env, email, code, "verify");
+    return json(
+      { ok: true, verified: false, message: "An account with this email exists but is not verified yet. We emailed you a new verification code." },
+      202
+    );
   }
   if (username) {
     const taken = await db.prepare("SELECT 1 FROM users WHERE username = ?").bind(username).first();
-    if (taken) throw new HttpError(409, "That username is taken.", "USERNAME_TAKEN");
+    if (taken) throw new HttpError(409, "That username is taken.", "USERNAME_TAKEN", "username");
   }
   const id = uid();
   const publicId = await generatePublicId(db);
@@ -80,13 +124,31 @@ export async function register(req: Request, env: Env): Promise<Response> {
       .bind(id, publicId, email, hash, username, at, at),
     db.prepare("INSERT INTO balances (user_id, available_units, reserved_units, updated_at) VALUES (?, 0, 0, ?)").bind(id, at),
   ]);
-  const code = await issueCode(env, db, id, "verify");
-  if (!b(settings, "email_verification_required")) {
+  if (!verificationRequired) {
+    // Verification is off: no code is issued and Resend is never contacted, so a
+    // missing email provider can never break registration in this state.
     await db.prepare("UPDATE users SET email_verified_at = ? WHERE id = ?").bind(at, id).run();
-    await grantSignupReward(db, id, settings);
+    try {
+      await grantSignupReward(db, id, settings);
+    } catch (e) {
+      console.error("signup reward failed", e instanceof Error ? e.message.slice(0, 200) : "unknown");
+    }
     return json({ ok: true, verified: true, message: "Account created. You can now sign in." }, 201);
   }
-  await deliverCode(env, email, code, "verify");
+  const code = await issueCode(env, db, id, "verify");
+  try {
+    await deliverCode(env, email, code, "verify");
+  } catch (err) {
+    // The verification email could not be sent. Roll the half-created account
+    // back so the address is not stranded unverified and the user can retry
+    // once the administrator has configured email.
+    await db.batch([
+      db.prepare("DELETE FROM email_codes WHERE user_id = ?").bind(id),
+      db.prepare("DELETE FROM balances WHERE user_id = ?").bind(id),
+      db.prepare("DELETE FROM users WHERE id = ?").bind(id),
+    ]);
+    throw err;
+  }
   return json({ ok: true, verified: false, message: "Account created. Enter the verification code we emailed you." }, 201);
 }
 
@@ -118,7 +180,7 @@ export async function grantSignupReward(db: D1Database, userId: string, settings
         .prepare("INSERT INTO promo_rewards (id, user_id, amount_units, ledger_id, expires_at, created_at) VALUES (?, ?, ?, ?, ?, ?)")
         .bind(uid(), userId, amount, ledgerId, expiresAt, now()),
       ...move,
-      notifyStmt(db, userId, "SIGNUP_REWARD", "Signup credits received", `${n(settings, "signup_reward_credits")} credits were added to your balance.`, "/wallet"),
+      notifyStmt(db, userId, "SIGNUP_REWARD", "Signup credits received", `${n(settings, "signup_reward_credits")} credits were added to your balance.`, "/portfolio"),
     ]);
   } catch (e) {
     const msg = e instanceof Error ? e.message : "";
@@ -280,7 +342,7 @@ export async function resetPassword(req: Request, env: Env): Promise<Response> {
     db.prepare("UPDATE email_codes SET consumed_at = ? WHERE id = ?").bind(now(), row.id),
     db.prepare("UPDATE users SET password_hash = ?, failed_logins = 0, locked_until = NULL, updated_at = ? WHERE id = ?").bind(hash, now(), user.id),
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), user.id),
-    notifyStmt(db, user.id, "SECURITY", "Password changed", "Your password was reset and all sessions were signed out.", "/settings/security"),
+    notifyStmt(db, user.id, "SECURITY", "Password changed", "Your password was reset and all sessions were signed out.", "/account"),
   ]);
   return json({ ok: true });
 }
@@ -298,7 +360,7 @@ export async function changePassword(req: Request, env: Env, user: SessionUser):
   await db.batch([
     db.prepare("UPDATE users SET password_hash = ?, updated_at = ? WHERE id = ?").bind(hash, now(), user.id),
     db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(now(), user.id),
-    notifyStmt(db, user.id, "SECURITY", "Password changed", "Your password was changed. Other sessions were signed out.", "/settings/security"),
+    notifyStmt(db, user.id, "SECURITY", "Password changed", "Your password was changed. Other sessions were signed out.", "/account"),
   ]);
   return json({ ok: true, message: "Password changed. Please sign in again." }, 200, { "set-cookie": clearCookie(req) });
 }
@@ -371,10 +433,18 @@ export async function deleteAccount(req: Request, env: Env, user: SessionUser): 
   return json({ ok: true }, 200, { "set-cookie": clearCookie(req) });
 }
 
-export function requireUser(user: SessionUser | null): SessionUser {
+export async function requireUser(env: Env, user: SessionUser | null): Promise<SessionUser> {
   if (!user) throw new HttpError(401, "Sign in to continue.", "UNAUTHENTICATED");
   if (user.status !== "active") throw new HttpError(403, "This account cannot perform this action.", "ACCOUNT_RESTRICTED");
-  if (!user.email_verified_at) throw new HttpError(403, "Verify your email to continue.", "EMAIL_NOT_VERIFIED");
+  if (!user.email_verified_at) {
+    // The platform setting decides. When an administrator has turned email
+    // verification off, unverified accounts may sign in and use the platform;
+    // when it is on, they must finish verification first.
+    const settings = await getSettings(env.DB);
+    if (b(settings, "email_verification_required")) {
+      throw new HttpError(403, "Verify your email to continue.", "EMAIL_NOT_VERIFIED");
+    }
+  }
   return user;
 }
 

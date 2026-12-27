@@ -104,7 +104,7 @@ export async function createTransfer(env: Env, user: SessionUser, body: Record<s
         .bind(id, user.id, recipient.id, amount, memo, receiptCode, idem, at),
       ...ledgerMove(db, { userId: user.id, dAvail: -amount, dRes: 0, type: "TRANSFER_OUT", idem: `transfer:${id}:out`, transferId: id, memo, actor: user.id }, at),
       ...ledgerMove(db, { userId: recipient.id, dAvail: amount, dRes: 0, type: "TRANSFER_IN", idem: `transfer:${id}:in`, transferId: id, memo, actor: user.id }, at),
-      notifyStmt(db, recipient.id, "TRANSFER_RECEIVED", "Credits received", `${amountCredits} credits were transferred to you.`, "/wallet", at),
+      notifyStmt(db, recipient.id, "TRANSFER_RECEIVED", "Credits received", `${amountCredits} credits were transferred to you.`, "/portfolio", at),
     ]);
   } catch (e) {
     const again = await db.prepare("SELECT id, receipt_code, amount_units, created_at FROM transfers WHERE from_user_id = ? AND idempotency_key = ?").bind(user.id, idem).first<any>();
@@ -152,7 +152,7 @@ export async function adminAdjust(env: Env, admin: AdminContext, actor: SessionU
   await db.batch([
     ...ledgerMove(db, { userId, dAvail: amount, dRes: 0, type, idem: key, memo: reason, actor: actor.id }, at),
     auditStmt(db, { actor: actor.id, action: "wallet.adjust", entityType: "user", entityId: userId, after: { amountCredits }, reason, ip }, at),
-    notifyStmt(db, userId, "WALLET_ADJUSTMENT", "Balance adjusted", `An administrator ${amountCredits > 0 ? "credited" : "debited"} ${Math.abs(amountCredits)} credits. Reason: ${reason}`, "/wallet", at),
+    notifyStmt(db, userId, "WALLET_ADJUSTMENT", "Balance adjusted", `An administrator ${amountCredits > 0 ? "credited" : "debited"} ${Math.abs(amountCredits)} credits. Reason: ${reason}`, "/portfolio", at),
   ]);
   return json({ ok: true });
 }

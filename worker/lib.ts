@@ -3,10 +3,12 @@ import type { Env } from "./env";
 export class HttpError extends Error {
   status: number;
   code: string;
-  constructor(status: number, message: string, code = "ERROR") {
+  field?: string;
+  constructor(status: number, message: string, code = "ERROR", field?: string) {
     super(message);
     this.status = status;
     this.code = code;
+    this.field = field;
   }
 }
 
@@ -111,7 +113,9 @@ export function json(data: unknown, status = 200, headers: Record<string, string
 
 export function errorResponse(err: unknown): Response {
   if (err instanceof HttpError) {
-    return json({ error: { code: err.code, message: err.message } }, err.status);
+    const error: Record<string, string> = { code: err.code, message: err.message };
+    if (err.field) error.field = err.field;
+    return json({ error }, err.status);
   }
   const msg = err instanceof Error ? err.message : String(err);
   if (/CHECK constraint failed: (available_units|reserved_units|new_available|new_reserved)/.test(msg)) {
@@ -120,8 +124,15 @@ export function errorResponse(err: unknown): Response {
   if (/UNIQUE constraint failed|PRIMARY KEY/.test(msg) || /market_versions/.test(msg)) {
     return json({ error: { code: "CONFLICT", message: "This request conflicts with a concurrent change. Please retry." } }, 409);
   }
-  console.error("unhandled", msg);
-  return json({ error: { code: "INTERNAL", message: "Something went wrong. Please try again." } }, 500);
+  if (/no such table|no such column|no such function/i.test(msg) || /D1_BINDING|DB.*not.*bound|R2.*not.*bound/i.test(msg)) {
+    console.error("service_unavailable", msg.slice(0, 300));
+    return json(
+      { error: { code: "SERVICE_UNAVAILABLE", message: "A required service is unavailable. The operator may need to finish deployment setup (database migrations or bindings). Please try again later." } },
+      503
+    );
+  }
+  console.error("unhandled", msg.slice(0, 500));
+  return json({ error: { code: "INTERNAL", message: "The server could not complete this request. Please try again." } }, 500);
 }
 
 export async function readJson<T = Record<string, unknown>>(req: Request): Promise<T> {

@@ -1,4 +1,15 @@
 import { useMemo, useState } from "react";
+import {
+  Area,
+  AreaChart,
+  CartesianGrid,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
+  XAxis,
+  YAxis,
+} from "recharts";
+import { useTheme } from "../lib/theme";
 
 export interface Point {
   t: number;
@@ -6,90 +17,190 @@ export interface Point {
   no: number | null;
 }
 
-export function PriceChart({ points, height = 220 }: { points: Point[]; height?: number }) {
-  const [hover, setHover] = useState<number | null>(null);
-  const W = 800;
-  const H = height;
-  const pad = { l: 36, r: 8, t: 8, b: 22 };
-  const data = points.filter((p) => p.yes !== null);
-  const { path, pathNo, minT, maxT } = useMemo(() => {
-    if (data.length === 0) return { path: "", pathNo: "", minT: 0, maxT: 0 };
-    const minT = data[0].t;
-    const maxT = data[data.length - 1].t === minT ? minT + 1 : data[data.length - 1].t;
-    const span = Math.max(1, maxT - minT);
-    const x = (t: number) => pad.l + ((t - minT) / span) * (W - pad.l - pad.r);
-    const y = (p: number) => pad.t + (1 - p / 100) * (H - pad.t - pad.b);
-    const yes = data.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.t).toFixed(1)},${y(p.yes!).toFixed(1)}`).join(" ");
-    const no = data.map((p, i) => `${i === 0 ? "M" : "L"}${x(p.t).toFixed(1)},${y(p.no ?? 100 - p.yes!).toFixed(1)}`).join(" ");
-    return { path: yes, pathNo: no, minT, maxT };
-  }, [data, H]);
+export type RangeKey = "1H" | "6H" | "1D" | "1W" | "1M" | "ALL";
+
+function useChartColors() {
+  const { resolved } = useTheme();
+  return useMemo(
+    () =>
+      resolved === "light"
+        ? {
+            yes: "#0B7A4A",
+            no: "#C6332F",
+            grid: "#DCDFE4",
+            axis: "#606773",
+            cursor: "#969DA5",
+            tooltipBg: "#FFFFFF",
+            tooltipBorder: "#DCDFE4",
+            tooltipText: "#111316",
+          }
+        : {
+            yes: "#2DBE7E",
+            no: "#F0605B",
+            grid: "#1F2125",
+            axis: "#8B8F98",
+            cursor: "#33363C",
+            tooltipBg: "#141416",
+            tooltipBorder: "#33363C",
+            tooltipText: "#F5F6F8",
+          },
+    [resolved]
+  );
+}
+
+function formatTick(t: number, range: RangeKey): string {
+  const d = new Date(t);
+  if (range === "1H" || range === "6H" || range === "1D") {
+    return d.toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" });
+  }
+  if (range === "ALL") {
+    return d.toLocaleDateString("en-US", { month: "short", year: "2-digit" });
+  }
+  return d.toLocaleDateString("en-US", { month: "short", day: "numeric" });
+}
+
+function formatTooltipTime(t: number): string {
+  return new Date(t).toLocaleString("en-US", {
+    month: "short",
+    day: "numeric",
+    hour: "numeric",
+    minute: "2-digit",
+  });
+}
+
+export function PriceChart({ points, range = "1D", height = 260 }: { points: Point[]; range?: RangeKey; height?: number }) {
+  const colors = useChartColors();
+  const [showYes, setShowYes] = useState(true);
+  const [showNo, setShowNo] = useState(true);
+  const data = useMemo(
+    () =>
+      points
+        .filter((p) => p.yes !== null)
+        .map((p) => ({ t: p.t, yes: p.yes as number, no: p.no ?? 100 - (p.yes as number) }))
+        .sort((a, b) => a.t - b.t),
+    [points]
+  );
 
   if (data.length === 0) {
     return (
-      <div className="flex items-center justify-center text-base text-ink-2 border border-border rounded-xs" style={{ height }}>
-        No trades in this range yet.
+      <div className="flex flex-col items-center justify-center gap-1 border border-border rounded-xs text-center px-4" style={{ height }} role="status">
+        <p className="text-base text-ink-2">No trades in this range yet.</p>
+        <p className="text-xs text-ink-3">The chart draws only executed trades — nothing is estimated.</p>
       </div>
     );
   }
-  const yTicks = [0, 25, 50, 75, 100];
-  const xFor = (t: number) => pad.l + ((t - minT) / Math.max(1, maxT - minT)) * (W - pad.l - pad.r);
-  const onMove = (e: React.MouseEvent<SVGSVGElement>) => {
-    const rect = e.currentTarget.getBoundingClientRect();
-    const px = ((e.clientX - rect.left) / rect.width) * W;
-    let best = 0;
-    let bestD = Infinity;
-    data.forEach((p, i) => {
-      const d = Math.abs(xFor(p.t) - px);
-      if (d < bestD) {
-        bestD = d;
-        best = i;
-      }
-    });
-    setHover(best);
-  };
-  const h = hover !== null ? data[hover] : null;
+
+  const first = data[0];
+  const last = data[data.length - 1];
+  const padMs = range === "ALL" ? 86400000 : 3600000;
+  const domainT: [number, number] =
+    first.t === last.t ? [first.t - padMs, last.t + padMs] : [first.t, last.t];
+
   return (
-    <div className="relative">
-      <svg
-        viewBox={`0 0 ${W} ${H}`}
-        className="w-full h-auto block"
-        role="img"
-        aria-label={`YES price chart, ${data.length} points. Latest ${data[data.length - 1].yes} cents.`}
-        onMouseMove={onMove}
-        onMouseLeave={() => setHover(null)}
-      >
-        {yTicks.map((v) => {
-          const y = pad.t + (1 - v / 100) * (H - pad.t - pad.b);
-          return (
-            <g key={v}>
-              <line x1={pad.l} x2={W - pad.r} y1={y} y2={y} stroke="#1F2125" strokeWidth={1} />
-              <text x={pad.l - 6} y={y + 4} textAnchor="end" fontSize={11} fill="#6E737C">{v}¢</text>
-            </g>
-          );
-        })}
-        <path d={pathNo} fill="none" stroke="#F0605B" strokeWidth={1.5} opacity={0.6} />
-        <path d={path} fill="none" stroke="#2DBE7E" strokeWidth={2} />
-        {data.length === 1 && (
-          <circle cx={W / 2} cy={pad.t + (1 - (data[0].yes ?? 0) / 100) * (H - pad.t - pad.b)} r={4} fill="#2DBE7E" />
-        )}
-        {h && (
-          <g>
-            <line x1={xFor(h.t)} x2={xFor(h.t)} y1={pad.t} y2={H - pad.b} stroke="#33363C" />
-            <circle cx={xFor(h.t)} cy={pad.t + (1 - (h.yes ?? 0) / 100) * (H - pad.t - pad.b)} r={3.5} fill="#2DBE7E" />
-          </g>
-        )}
-      </svg>
-      <div className="flex justify-between text-xs text-ink-3 px-1 mt-1 tabular">
-        <span>{new Date(minT).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
-        {h ? (
-          <span className="text-ink-2">
-            {new Date(h.t).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} · <span className="text-yes">YES {h.yes}¢</span> · <span className="text-no">NO {h.no}¢</span>
-          </span>
-        ) : (
-          <span />
-        )}
-        <span>{new Date(maxT).toLocaleString("en-US", { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })}</span>
+    <div>
+      <div className="flex items-center gap-4 pb-1 text-sm">
+        <button
+          type="button"
+          aria-pressed={showYes}
+          onClick={() => setShowYes((v) => !v)}
+          className={`inline-flex items-center gap-1.5 ${showYes ? "text-ink" : "text-ink-3"}`}
+        >
+          <span className="inline-block h-0.5 w-4 rounded-full" style={{ background: colors.yes }} aria-hidden />
+          YES <span className="tabular font-medium">{last.yes}¢</span>
+        </button>
+        <button
+          type="button"
+          aria-pressed={showNo}
+          onClick={() => setShowNo((v) => !v)}
+          className={`inline-flex items-center gap-1.5 ${showNo ? "text-ink" : "text-ink-3"}`}
+        >
+          <span className="inline-block h-0 w-4 border-t-2 border-dashed" style={{ borderColor: colors.no }} aria-hidden />
+          NO <span className="tabular font-medium">{last.no}¢</span>
+        </button>
+        <span className="ml-auto text-xs text-ink-3 tabular hidden sm:inline">
+          Last trade {formatTooltipTime(last.t)}
+        </span>
       </div>
+      <div style={{ height }} role="img" aria-label={`YES price chart, ${data.length} trades. Latest YES price ${last.yes} cents at ${formatTooltipTime(last.t)}.`}>
+        <ResponsiveContainer width="100%" height="100%">
+          <AreaChart data={data} margin={{ top: 8, right: 4, bottom: 0, left: 0 }}>
+            <CartesianGrid stroke={colors.grid} strokeDasharray="0" vertical={false} />
+            <XAxis
+              dataKey="t"
+              type="number"
+              domain={domainT}
+              tickCount={6}
+              tickFormatter={(t: number) => formatTick(t, range)}
+              tick={{ fill: colors.axis, fontSize: 11 }}
+              tickLine={false}
+              axisLine={{ stroke: colors.grid }}
+              minTickGap={24}
+            />
+            <YAxis
+              domain={[0, 100]}
+              ticks={[0, 25, 50, 75, 100]}
+              tickFormatter={(v: number) => `${v}¢`}
+              tick={{ fill: colors.axis, fontSize: 11 }}
+              tickLine={false}
+              axisLine={false}
+              orientation="right"
+              width={42}
+            />
+            <Tooltip
+              cursor={{ stroke: colors.cursor, strokeWidth: 1 }}
+              content={({ active, payload }: any) => {
+                if (!active || !payload?.length) return null;
+                const p = payload[0].payload as { t: number; yes: number; no: number };
+                return (
+                  <div
+                    className="rounded-xs border px-2.5 py-1.5 text-sm shadow-lg"
+                    style={{ background: colors.tooltipBg, borderColor: colors.tooltipBorder, color: colors.tooltipText }}
+                  >
+                    <div className="tabular">{formatTooltipTime(p.t)}</div>
+                    <div className="tabular">
+                      <span style={{ color: colors.yes }} className="font-medium">YES {p.yes}¢</span>
+                      {" · "}
+                      <span style={{ color: colors.no }} className="font-medium">NO {p.no}¢</span>
+                    </div>
+                  </div>
+                );
+              }}
+            />
+            <ReferenceLine y={50} stroke={colors.grid} strokeDasharray="4 4" />
+            {showNo && (
+              <Area
+                type="stepAfter"
+                dataKey="no"
+                name="NO"
+                stroke={colors.no}
+                strokeWidth={1.5}
+                strokeDasharray="5 3"
+                fill="none"
+                dot={false}
+                activeDot={{ r: 3, strokeWidth: 0 }}
+                isAnimationActive={false}
+              />
+            )}
+            {showYes && (
+              <Area
+                type="stepAfter"
+                dataKey="yes"
+                name="YES"
+                stroke={colors.yes}
+                strokeWidth={2}
+                fill={colors.yes}
+                fillOpacity={0.1}
+                dot={data.length <= 2 ? { r: 3.5, fill: colors.yes, strokeWidth: 0 } : false}
+                activeDot={{ r: 4, fill: colors.yes, strokeWidth: 2, stroke: colors.tooltipBg }}
+                isAnimationActive={false}
+              />
+            )}
+          </AreaChart>
+        </ResponsiveContainer>
+      </div>
+      {data.length === 1 && (
+        <p className="text-xs text-ink-3 pt-1">Only one executed trade in this range so far.</p>
+      )}
     </div>
   );
 }

@@ -15,8 +15,21 @@ export interface EmailConfig {
 }
 
 export async function loadEmailConfig(env: Env): Promise<{ ok: true; config: EmailConfig } | { ok: false; result: EmailResult }> {
-  const from = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'email_from'").first<{ value: string }>();
-  const row = await credentialRow(env.DB, "resend");
+  let from: { value: string } | null = null;
+  let row: Awaited<ReturnType<typeof credentialRow>> = null;
+  try {
+    from = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'email_from'").first<{ value: string }>();
+    row = await credentialRow(env.DB, "resend");
+  } catch {
+    return {
+      ok: false,
+      result: {
+        ok: false,
+        code: "NOT_CONFIGURED",
+        error: "Email delivery is not available right now. An administrator must finish email configuration in Admin Settings.",
+      },
+    };
+  }
   if (!row || !from?.value) {
     return {
       ok: false,

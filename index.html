@@ -13,6 +13,17 @@
       content="Oddly — a real prediction market. Trade YES/NO on the events that matter."
     />
     <title>Oddly</title>
+    <script>
+      (function () {
+        try {
+          var p = localStorage.getItem("oddly-theme");
+          var dark = p === "dark" || ((p === null || p === "system") && !window.matchMedia("(prefers-color-scheme: light)").matches);
+          document.documentElement.dataset.theme = dark && p !== "light" ? "dark" : p === "light" ? "light" : dark ? "dark" : "light";
+        } catch (e) {
+          document.documentElement.dataset.theme = "dark";
+        }
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

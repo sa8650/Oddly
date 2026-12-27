@@ -1,11 +1,13 @@
 import { useParams, Link, useNavigate } from "react-router-dom";
-import { useEffect, useState, useCallback } from "react";
+import { useEffect, useState, useCallback, lazy, Suspense } from "react";
 import { api, ApiError, newKey } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { useAuth } from "../lib/auth";
 import { credits, closesIn, dateTime, timeAgo, shortDate, shares as fmtShares, volume } from "../lib/format";
 import { Button, EmptyState, Field, Notice, Panel, Spinner, StatusBadge, Tabs } from "../lib/ui";
-import { PriceChart, type Point } from "../components/Chart";
+import type { Point } from "../components/Chart";
+
+const PriceChart = lazy(() => import("../components/Chart").then((m) => ({ default: m.PriceChart })));
 import { useSiteSettings } from "../lib/settings";
 
 interface Market {
@@ -143,7 +145,15 @@ function Chart({ market }: { market: Market }) {
         </div>
       }
     >
-      {loading && !data ? <Spinner /> : error ? <Notice tone="error">{error}</Notice> : <PriceChart points={points} />}
+      {loading && !data ? (
+        <Spinner />
+      ) : error ? (
+        <Notice tone="error">{error}</Notice>
+      ) : (
+        <Suspense fallback={<Spinner />}>
+          <PriceChart points={points} range={range} />
+        </Suspense>
+      )}
     </Panel>
   );
 }
@@ -352,35 +362,53 @@ function Row({ label, value, tone }: { label: string; value: string; tone?: stri
 }
 
 function BookPanel({ market }: { market: Market }) {
-  const { data, loading } = useAsync(() => api<Book>(`/api/markets/${market.id}/book`, { method: "GET" }), [market.id, market.lastTradeAt]);
+  const { data, loading, error } = useAsync(() => api<Book>(`/api/markets/${market.id}/book`, { method: "GET" }), [market.id, market.lastTradeAt]);
   if (loading && !data) return <Panel title="Order book"><Spinner /></Panel>;
+  if (error && !data) return <Panel title="Order book"><Notice tone="error">{error}</Notice></Panel>;
   const bids = data?.yes.bids ?? [];
   const asks = data?.yes.asks ?? [];
   const empty = bids.length === 0 && asks.length === 0;
+  const maxShares = Math.max(1, ...bids.slice(0, 10).map((b) => b.shares), ...asks.slice(0, 10).map((a) => a.shares));
+  const spread = data?.bestBid != null && data?.bestAsk != null ? data.bestAsk - data.bestBid : null;
+  const mid = data?.bestBid != null && data?.bestAsk != null ? Math.round(((data.bestBid + data.bestAsk) / 2) * 10) / 10 : null;
+  const depthRow = (price: number, shares: number, side: "bid" | "ask") => (
+    <div key={`${side}${price}`} className="relative grid grid-cols-[52px_1fr_64px] items-center px-1 py-[3px] text-base tabular">
+      <span
+        aria-hidden
+        className={`absolute inset-y-[2px] right-1 rounded-[3px] ${side === "bid" ? "bg-yes/10" : "bg-no/10"}`}
+        style={{ width: `${Math.max(4, Math.round((shares / maxShares) * 100))}%` }}
+      />
+      <span className={`relative ${side === "bid" ? "text-yes" : "text-no"}`}>{price}¢</span>
+      <span className="relative text-right text-ink-2">{fmtShares(shares)}</span>
+      <span className="relative" />
+    </div>
+  );
   return (
-    <Panel title="Order book">
-      {empty ? (
-        <p className="text-base text-ink-2">No open orders yet. Place a limit order to start the book.</p>
-      ) : (
-        <div className="grid grid-cols-2 gap-2 text-base tabular">
-          <div>
-            <div className="grid grid-cols-2 text-xs text-ink-3 pb-1"><span>Price</span><span className="text-right">Shares</span></div>
-            {asks.slice(0, 8).reverse().map((a) => (
-              <div key={`a${a.price}`} className="grid grid-cols-2 py-0.5 text-no"><span>{a.price}¢</span><span className="text-right text-ink-2">{fmtShares(a.shares)}</span></div>
-            ))}
-            <div className="border-t border-border my-1" />
-            {bids.slice(0, 8).map((b) => (
-              <div key={`b${b.price}`} className="grid grid-cols-2 py-0.5 text-yes"><span>{b.price}¢</span><span className="text-right text-ink-2">{fmtShares(b.shares)}</span></div>
-            ))}
-          </div>
-          <div className="text-base text-ink-2 flex flex-col gap-1">
-            <Row label="Best bid" value={data?.bestBid != null ? `${data.bestBid}¢` : "—"} />
-            <Row label="Best ask" value={data?.bestAsk != null ? `${data.bestAsk}¢` : "—"} />
-            <Row label="Last" value={data?.lastPrice != null ? `${data.lastPrice}¢` : "—"} />
-          </div>
-        </div>
-      )}
-      <p className="text-xs text-ink-3 mt-2">Bids buy YES. Asks sell YES. A NO price is 100 minus the YES price.</p>
+    <Panel title="Order book" className="!p-0">
+      <div className="p-3">
+        {empty ? (
+          <p className="text-base text-ink-2">No open orders yet. Place a limit order to start the book.</p>
+        ) : (
+          <>
+            <div className="grid grid-cols-[52px_1fr_64px] px-1 pb-1 text-xs text-ink-3">
+              <span>Price</span><span className="text-right">Shares</span><span>Depth</span>
+            </div>
+            {asks.slice(0, 10).reverse().map((a) => depthRow(a.price, a.shares, "ask"))}
+            <div className="flex items-center justify-between gap-2 border-t border-b border-border my-1.5 py-1.5 px-1 text-sm tabular">
+              <span className="text-ink-3">Spread {spread !== null ? `${spread}¢` : "—"}</span>
+              <span className="text-ink-2">
+                Mid {mid !== null ? `${mid}¢` : "—"} · Last <span className="text-ink">{data?.lastPrice != null ? `${data.lastPrice}¢` : "—"}</span>
+              </span>
+            </div>
+            {bids.slice(0, 10).map((b) => depthRow(b.price, b.shares, "bid"))}
+            <div className="flex justify-between gap-2 pt-2 text-base tabular">
+              <span className="text-ink-2">Best bid <span className="text-yes">{data?.bestBid != null ? `${data.bestBid}¢` : "—"}</span></span>
+              <span className="text-ink-2">Best ask <span className="text-no">{data?.bestAsk != null ? `${data.bestAsk}¢` : "—"}</span></span>
+            </div>
+          </>
+        )}
+        <p className="text-xs text-ink-3 mt-2">Bids buy YES. Asks sell YES. A NO price is 100 minus the YES price. Bars show relative size at each price.</p>
+      </div>
     </Panel>
   );
 }
@@ -562,7 +590,9 @@ function Comments({ market }: { market: Market }) {
         {data?.comments.map((c) => (
           <article key={c.id} className="border-t border-border pt-2 flex flex-col gap-1" style={{ marginLeft: c.parentId ? 16 : 0 }}>
             <div className="flex items-center gap-2 text-xs text-ink-3">
-              <span className="text-ink-2 font-medium">{c.author.username ?? `User ${c.author.publicId}`}</span>
+              <Link to={`/users/${c.author.publicId}`} className="text-ink-2 font-medium hover:text-ink hover:underline">
+                {c.author.username ?? `User ${c.author.publicId}`}
+              </Link>
               <span className="tabular">{c.author.publicId}</span>
               <span>{timeAgo(c.createdAt)}</span>
             </div>
