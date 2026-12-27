@@ -313,7 +313,6 @@ export async function listSessions(env: Env, user: SessionUser, req: Request): P
   return json({
     sessions: (rows.results ?? []).map((r: any) => ({
       id: r.id.slice(0, 12),
-      fullId: r.id,
       createdAt: r.created_at,
       lastSeenAt: r.last_seen_at,
       ip: r.ip,

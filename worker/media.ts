@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import type { SessionUser, AdminContext } from "./db";
-import { requirePermission } from "./db";
+import { requirePermission, can } from "./db";
 import { HttpError, now, uid, json } from "./lib";
 import { paymentsEnabled } from "./payments";
 
@@ -55,7 +55,7 @@ export async function serveMedia(env: Env, id: string, user: SessionUser | null,
   const row = await env.DB.prepare("SELECT r2_key, mime, visibility, owner_user_id, kind FROM media_assets WHERE id = ?").bind(id).first<any>();
   if (!row) throw new HttpError(404, "Not found.", "NOT_FOUND");
   if (row.visibility === "private") {
-    const allowed = !!user && (user.id === row.owner_user_id || (admin !== null && admin.permissions.has("payments.review")));
+    const allowed = !!user && (user.id === row.owner_user_id || (admin !== null && can(admin, "payments.review")));
     if (!allowed) throw new HttpError(404, "Not found.", "NOT_FOUND");
   }
   const obj = await env.R2.get(row.r2_key);

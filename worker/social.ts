@@ -1,12 +1,12 @@
 import type { Env } from "./env";
 import type { SessionUser, AdminContext } from "./db";
-import { getSettings, n, b, notifyStmt, auditStmt, requirePermission, rateLimit } from "./db";
+import { getSettings, n, b, notifyStmt, auditStmt, requirePermission, rateLimit, can } from "./db";
 import { HttpError, now, uid, asInt, asString, asEnum, readJson, json, clientIp } from "./lib";
 
 export async function listComments(env: Env, marketId: string, url: URL, viewer: SessionUser | null, admin: AdminContext | null): Promise<Response> {
   const sort = url.searchParams.get("sort") === "top" ? "top" : "new";
   const order = sort === "top" ? "c.like_count DESC, c.created_at DESC" : "c.created_at DESC";
-  const includeHidden = !!admin && admin.permissions.has("comments.moderate");
+  const includeHidden = !!admin && can(admin, "comments.moderate");
   const statusCond = includeHidden ? "c.status <> 'REMOVED'" : "c.status = 'VISIBLE'";
   const rows = await env.DB.prepare(
     `SELECT c.id, c.parent_id, c.body, c.status, c.like_count, c.reply_count, c.report_count, c.created_at, c.user_id,

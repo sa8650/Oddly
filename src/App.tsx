@@ -67,7 +67,9 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
 
 function AuthRedirect({ to }: { to: string }) {
   const navigate = useNavigate();
-  useEffect(() => navigate(to, { replace: true }), [navigate, to]);
+  useEffect(() => {
+    void navigate(to, { replace: true });
+  }, [navigate, to]);
   return null;
 }
 

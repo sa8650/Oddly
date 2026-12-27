@@ -1,6 +1,6 @@
 import type { Env } from "./env";
 import type { SessionUser, AdminContext } from "./db";
-import { getSettings, n, b, ledgerMove, notifyStmt, auditStmt, versionGuard } from "./db";
+import { getSettings, n, b, ledgerMove, notifyStmt, auditStmt, versionGuard, can } from "./db";
 import { HttpError, now, uid, asInt, asString, asEnum, readJson, json, randomToken } from "./lib";
 import { settle, SettlementPosition } from "./engine/settlement";
 import { UNIT } from "./engine/types";
@@ -113,7 +113,7 @@ export async function getMarket(env: Env, slug: string, viewer: SessionUser | nu
   const row = await env.DB.prepare(`${MARKET_SELECT} WHERE m.slug = ?`).bind(at - 86400e3, at - 86400e3, slug).first<any>();
   if (!row) throw new HttpError(404, "Market not found.", "NOT_FOUND");
   const hidden = ["DRAFT", "PENDING_APPROVAL"].includes(row.status);
-  if (hidden && !(admin && admin.permissions.has("*") || (viewer && row.created_by === viewer.id))) {
+  if (hidden && !(can(admin, "markets.manage") || (viewer && row.created_by === viewer.id))) {
     throw new HttpError(404, "Market not found.", "NOT_FOUND");
   }
   const res = await env.DB.prepare(
