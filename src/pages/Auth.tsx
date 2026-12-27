@@ -130,6 +130,9 @@ export function AuthPage({ mode }: { mode: Mode }) {
       {mode === "register" && settings?.emailVerificationRequired && (
         <Notice>After creating your account, enter the 6-digit code emailed to you to finish signing up.</Notice>
       )}
+      {mode === "login" && params.get("reason") === "expired" && (
+        <Notice tone="warn">Your session expired or was revoked by the server, so you were signed out. Sign in again to continue.</Notice>
+      )}
       {mode === "login" && settings && !settings.emailVerificationRequired && (
         <Notice>Email verification is not required to sign in.</Notice>
       )}

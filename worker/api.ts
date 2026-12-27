@@ -89,9 +89,30 @@ async function route(request: Request, env: Env): Promise<Response> {
   if (path === "/api/auth/forgot" && method === "POST") return auth.forgotPassword(request, env);
   if (path === "/api/auth/reset" && method === "POST") return auth.resetPassword(request, env);
   if (path === "/api/auth/me" && method === "GET") {
-    if (!user) return json({ user: null });
-    const w = await wallet.myWallet(env, user);
-    const wallet_ = (await w.json()) as any;
+    if (!user) {
+      // Distinguish "never signed in" (200, user:null) from "a session cookie was
+      // presented but the server confirms it is invalid, expired or revoked"
+      // (401 SESSION_INVALID + cleared cookie). Only the latter may make the
+      // frontend drop a locally-held session; see src/lib/auth-state.ts.
+      const presented = /(?:^|;\s*)oddly_session=([^;]+)/.test(request.headers.get("cookie") ?? "");
+      if (presented) {
+        return json(
+          { error: { code: "SESSION_INVALID", message: "Your session has expired or was revoked. Sign in again." } },
+          401,
+          { "set-cookie": auth.clearCookie(request) }
+        );
+      }
+      return json({ user: null });
+    }
+    // The session is valid. A wallet-summary failure must never fail /me or make
+    // the client believe the session is gone: return the user with wallet:null.
+    let walletData: unknown = null;
+    try {
+      const w = await wallet.myWallet(env, user);
+      walletData = ((await w.json()) as any).wallet ?? null;
+    } catch (e) {
+      console.error("me wallet lookup failed", e instanceof Error ? e.message.slice(0, 200) : "unknown");
+    }
     return json({
       user: {
         publicId: user.public_id,
@@ -106,7 +127,7 @@ async function route(request: Request, env: Env): Promise<Response> {
         adminRole: ctx?.role ?? null,
         adminPermissions: ctx ? [...ctx.permissions] : [],
       },
-      wallet: wallet_.wallet,
+      wallet: walletData,
     });
   }
 

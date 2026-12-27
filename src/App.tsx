@@ -29,6 +29,7 @@ export default function App() {
   return (
     <div className="min-h-full flex flex-col">
       <TopBar />
+      <AuthErrorBanner />
       <AnnouncementBar />
       <main className="flex-1 w-full max-w-app mx-auto px-3 sm:px-4 py-4">
         <Routes location={location}>
@@ -57,11 +58,74 @@ export default function App() {
   );
 }
 
+function AuthErrorBanner() {
+  const { error, status, retry } = useAuth();
+  const [busy, setBusy] = useState(false);
+  if (!error || status === "loading") return null;
+  return (
+    <div className="border-b border-warn/40 bg-warn/10" role="alert">
+      <div className="max-w-app mx-auto px-3 sm:px-4 py-1.5 flex items-center gap-3 text-sm text-warn">
+        <p className="flex-1">{error}</p>
+        <Button
+          variant="outline"
+          size="sm"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            try {
+              await retry();
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function AuthCheckFailed() {
+  const { error, retry } = useAuth();
+  const [busy, setBusy] = useState(false);
+  return (
+    <div className="max-w-md mx-auto w-full flex flex-col gap-3 pt-6">
+      <EmptyState
+        title="Could not verify your session"
+        body={error ?? "The server could not be reached. Your session was not changed."}
+        action={
+          <Button
+            variant="primary"
+            loading={busy}
+            onClick={async () => {
+              setBusy(true);
+              try {
+                await retry();
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            Retry
+          </Button>
+        }
+      />
+    </div>
+  );
+}
+
 function RequireAuth({ children }: { children: React.ReactNode }) {
-  const { me } = useAuth();
+  const { me, loading, status, sessionExpired } = useAuth();
   const { settings } = useSiteSettings();
   const location = useLocation();
-  if (!me) return <AuthRedirect to={`/login?next=${encodeURIComponent(location.pathname)}`} />;
+  if (loading) return null;
+  // Transient check failure: never redirect (that would feel like a lost session).
+  if (status === "error") return <AuthCheckFailed />;
+  if (!me) {
+    const reason = sessionExpired ? "&reason=expired" : "";
+    return <AuthRedirect to={`/login?next=${encodeURIComponent(location.pathname)}${reason}`} />;
+  }
   // Only bounce unverified users to /verify while the platform setting requires it.
   // When verification is off, signed-in users keep full access.
   if (settings?.emailVerificationRequired && !me.emailVerified) {
@@ -71,9 +135,10 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
 }
 
 function RequireAdmin({ children }: { children: React.ReactNode }) {
-  const { me, loading } = useAuth();
+  const { me, loading, status, sessionExpired } = useAuth();
   if (loading) return null;
-  if (!me) return <AuthRedirect to="/login?next=/admin" />;
+  if (status === "error") return <AuthCheckFailed />;
+  if (!me) return <AuthRedirect to={sessionExpired ? "/login?next=/admin&reason=expired" : "/login?next=/admin"} />;
   if (!me.adminRole) {
     return (
       <EmptyState
@@ -187,8 +252,9 @@ function TopBar() {
               <Button
                 variant="ghost"
                 onClick={async () => {
-                  await signOut();
-                  navigate("/");
+                  // Only leave the session when the server confirmed sign-out;
+                  // on transient failure signOut returns false and the banner explains.
+                  if (await signOut()) navigate("/");
                 }}
               >
                 Log out

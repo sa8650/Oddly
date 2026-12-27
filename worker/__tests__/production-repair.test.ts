@@ -316,6 +316,59 @@ async function main() {
     check(badMedia.status === 400, "unknown image media id rejected at create", badMedia.status);
   }
 
+  console.log("== Session lifecycle (explicit-invalid vs no session)");
+  {
+    const { env, raw } = freshEnv();
+    const noCookie = await call(env, "GET", "/api/auth/me");
+    check(noCookie.status === 200 && noCookie.json.user === null, "/me without cookie -> 200 user:null (anonymous, no error)", noCookie.status);
+
+    const bogus = await call(env, "GET", "/api/auth/me", { cookie: "oddly_session=not-a-real-session-token" });
+    check(bogus.status === 401 && bogus.json.error.code === "SESSION_INVALID", "/me with bogus cookie -> 401 SESSION_INVALID (explicit-invalid)", bogus.json);
+    check(/Max-Age=0/.test(bogus.setCookie), "invalid-session response clears the cookie server-side", bogus.setCookie);
+
+    const { cookie } = await bootstrapAdmin2(env);
+    const reload1 = await call(env, "GET", "/api/auth/me", { cookie });
+    check(reload1.status === 200 && reload1.json.user?.adminRole === "superadmin", "valid session survives reload (/me again)", reload1.status);
+    const reload2 = await call(env, "GET", "/api/auth/me", { cookie });
+    check(reload2.status === 200 && reload2.json.user?.email === "owner@test.local", "second reload still authenticated", reload2.status);
+
+    // Wallet-summary damage must not kill a valid session via /me.
+    const uidRow = raw.prepare("SELECT id FROM users WHERE email = 'owner@test.local'").all()[0];
+    raw.prepare("DELETE FROM balances WHERE user_id = ?").run(uidRow.id);
+    const damagedWallet = await call(env, "GET", "/api/auth/me", { cookie });
+    check(damagedWallet.status === 200 && damagedWallet.json.user?.email === "owner@test.local", "/me still 200 with user when wallet row is missing", damagedWallet.status);
+    raw.prepare("INSERT INTO balances (user_id, available_units, reserved_units, updated_at) VALUES (?, 0, 0, 1)").run(uidRow.id);
+
+    // Revoked session (e.g. signed out elsewhere / admin revocation) -> explicit invalid.
+    raw.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ?").run(Date.now(), uidRow.id);
+    const revoked = await call(env, "GET", "/api/auth/me", { cookie });
+    check(revoked.status === 401 && revoked.json.error.code === "SESSION_INVALID", "revoked session -> 401 SESSION_INVALID", revoked.status);
+    const dashAfterRevoke = await call(env, "GET", "/api/admin/dashboard", { cookie });
+    check(dashAfterRevoke.status === 401 && dashAfterRevoke.json.error.code === "UNAUTHENTICATED", "admin API with revoked session -> 401", dashAfterRevoke.status);
+
+    // Expired session -> explicit invalid.
+    const l2 = await login(env, "owner@test.local", ADMIN_PW);
+    raw.prepare("UPDATE sessions SET expires_at = ? WHERE user_id = ?").run(Date.now() - 1000, uidRow.id);
+    const expiredMe = await call(env, "GET", "/api/auth/me", { cookie: l2.cookie });
+    check(expiredMe.status === 401 && expiredMe.json.error.code === "SESSION_INVALID", "expired session -> 401 SESSION_INVALID", expiredMe.status);
+
+    // Logout revokes; the old cookie is then explicitly invalid.
+    const l3 = await login(env, "owner@test.local", ADMIN_PW);
+    const out = await call(env, "POST", "/api/auth/logout", { cookie: l3.cookie, body: {} });
+    check(out.status === 200, "logout succeeds with valid session", out.status);
+    const afterLogout = await call(env, "GET", "/api/auth/me", { cookie: l3.cookie });
+    check(afterLogout.status === 401 && afterLogout.json.error.code === "SESSION_INVALID", "cookie after logout -> 401 SESSION_INVALID", afterLogout.status);
+
+    // Normal user still cannot touch admin APIs (backend authorization unchanged).
+    raw.prepare("UPDATE platform_settings SET value = 'false' WHERE key = 'email_verification_required'").run();
+    await call(env, "POST", "/api/auth/register", { body: { email: "plain@test.local", password: USER_PW, username: "plainuser" } });
+    const ul = await login(env, "plain@test.local", USER_PW);
+    const dash = await call(env, "GET", "/api/admin/dashboard", { cookie: ul.cookie });
+    check(dash.status === 403, "normal user admin API -> 403 (backend-enforced)", dash.status);
+    const settingsPatch = await call(env, "PATCH", "/api/admin/settings", { cookie: ul.cookie, body: { maintenance_mode: true } });
+    check(settingsPatch.status === 403, "normal user settings PATCH -> 403", settingsPatch.status);
+  }
+
   console.log(`\n${passed} passed, ${failed} failed`);
   rmSync(tmp, { recursive: true, force: true });
   if (failed > 0) process.exit(1);

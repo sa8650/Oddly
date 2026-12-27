@@ -1,5 +1,6 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Link, useNavigate } from "react-router-dom";
+import { useAuth } from "../lib/auth";
 import { api, ApiError } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { Button, Field, Notice, Spinner } from "../lib/ui";
@@ -13,6 +14,11 @@ const PASSWORD_RULE = /(?=.*[a-z])(?=.*[A-Z])(?=.*[0-9])(?=.*[^A-Za-z0-9])/;
 
 export function AdminSetup() {
   const navigate = useNavigate();
+  const { me } = useAuth();
+  const redirectTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+  useEffect(() => () => {
+    if (redirectTimer.current) clearTimeout(redirectTimer.current);
+  }, []);
   const { data, loading, error, reload } = useAsync(() => api<SetupStatus>("/api/setup/status", { method: "GET" }), []);
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -45,6 +51,8 @@ export function AdminSetup() {
       setPassword("");
       setConfirm("");
       reload();
+      // Redirect to /login (which then lands on /admin via ?next=).
+      redirectTimer.current = setTimeout(() => navigate("/login?next=/admin", { replace: true }), 1800);
     } catch (ex) {
       if (ex instanceof ApiError && ex.status === 401) {
         setFieldErrors({ bootstrapSecret: "Bootstrap secret is incorrect. Check the value in Cloudflare Pages (Variables and Secrets) and try again." });
@@ -90,7 +98,11 @@ export function AdminSetup() {
           Sign in with the administrator account to open the Admin Console. Afterwards, remove <span className="text-ink tabular">ADMIN_BOOTSTRAP_SECRET</span> from
           Cloudflare Pages Variables and Secrets.
         </p>
-        <Button variant="primary" onClick={() => navigate("/login?next=/admin")}>Go to sign in</Button>
+        {me?.adminRole ? (
+          <Button variant="primary" onClick={() => navigate("/admin")}>Open Admin Console</Button>
+        ) : (
+          <Button variant="primary" onClick={() => navigate("/login?next=/admin")}>Go to sign in</Button>
+        )}
       </div>
     );
   }

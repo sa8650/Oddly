@@ -287,7 +287,7 @@ console.log("\n== Sessions and logout");
   r = await s1.del(`/api/account/sessions/${s2Id}`);
   check(r.status === 200, "carol revokes the second client's session by its listed id", r);
   r = await s2.get("/api/auth/me");
-  check(r.status === 200 && r.body.user === null, "revoked session is no longer signed in (me returns user: null)", r.body);
+  check(r.status === 401 && r.body?.error?.code === "SESSION_INVALID", "revoked session is explicitly invalid (me returns 401 SESSION_INVALID)", r.body);
   r = await s1.get("/api/auth/me");
   check(r.status === 200 && r.body.user?.publicId, "current session still signed in after revoking the other", r.body);
   r = await s1.post("/api/auth/logout", {});

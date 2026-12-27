@@ -4,7 +4,7 @@
 
 - `npm run typecheck`: frontend, worker, and test configs. Passing.
 - `npm run test:engine`: 24 engine assertions (matching, settlement, pair types). Passing.
-- `npm run test:integration`: integration suite (42), credentials and bootstrap suite (77), redirect suite (12), and production-repair suite (53). Passing.
+- `npm run test:integration`: integration suite (42), credentials and bootstrap suite (77), redirect suite (12), and auth-state suite (20) and production-repair suite (66). Passing.
 - `worker/__tests__/production-repair.test.ts` (53 checks, real router and SQLite, Resend mocked at `fetch`):
   - Setup: `GET /api/setup/status` before/after bootstrap; bootstrap via the page body secret; wrong secret 401 without echo; second attempt and missing-secret both 404; two concurrent bootstraps yield exactly one superadmin and no orphan account; bootstrap admin can sign in, `/me` reports the role, dashboard loads, anonymous admin API is 401.
   - Health: 200 with database up, 503 before migrations.
@@ -14,6 +14,8 @@
   - Appearance/branding: admin PATCH persists default theme/accent/site name/announcement/logo and exposes them publicly; invalid hex, theme, and unsafe logo URL are rejected; regular users cannot change settings.
   - Public profile endpoint responds; market creation honors an uploaded image media id and rejects unknown media ids.
 - `npx tsx worker/__tests__/nav.test.ts`: 12 cases for the post-login redirect guard (`safeNext`). Passing.
+- `worker/__tests__/auth-state.test.ts` (20 checks: the pure session-preservation rules used by the frontend AuthProvider — network/5xx/403/400 preserve a signed-in session and surface an error, 401 SESSION_INVALID/UNAUTHENTICATED and 200 user:null are the only paths that clear it, wallet:null keeps the last known wallet, retry backoff is clamped), and
+- Session lifecycle (part of the production-repair suite): `/me` without a cookie is 200 user:null; with a bogus/expired/revoked cookie it is 401 SESSION_INVALID and clears the cookie; a valid session survives repeated `/me` calls and a missing wallet row; logout revokes so the old cookie becomes SESSION_INVALID; normal users still get 403 on admin APIs.
 - `worker/__tests__/integrations.test.ts` (77 checks, real router and SQLite, Resend mocked at `fetch`):
   - Migrations: fresh database applies 0001 to 0003 in order; an existing 0001+0002 database upgrades by applying only 0003 with data preserved; migration SQL contains no comments.
   - Bootstrap: missing or wrong secret rejected (401, secret not echoed); correct secret creates the superadmin (201); second attempt returns 404; weak password rejected for a new account; password under 14 characters rejected; unavailable without `ADMIN_BOOTSTRAP_SECRET` (404); rate limit at 5 per hour per IP (429); existing account keeps its original password and is marked verified; suspended account refused (409).
@@ -63,4 +65,5 @@ Desktop 1440×900, tablet 900×1100, mobile 390×844. Markets, market detail, po
 - Payment modules while enabled. They are locked by design and only the locked behavior was tested.
 - Browser-driven forms beyond login and the email panel (order entry, comment posting, admin market creation), and visual review of tablet screenshots from this round.
 - The admin market form now uploads `market_image`/`market_banner` media and passes the ids at creation (covered by the production-repair suite).
+- Real-browser journey (`scripts/browser-journey.mjs`): written and ready (setup form -> create superadmin -> login -> /admin -> reload -> abort /api/auth/me once and confirm the session survives -> normal-user 403s -> revoke sessions and confirm the expired-session redirect -> setup permanently closed, with screenshots). It could NOT be executed in the build sandbox: no browser binary is installed and every download source (Playwright CDN, Electron GitHub assets, Debian mirrors for libnss3/libnspr4) is blocked by the sandbox egress policy. The identical request sequence was executed over HTTP against the harness (bootstrap 201 -> status closed -> second attempt 404 -> login -> /me reloads -> dashboard 200 -> normal user 403 -> session revocation -> 401 SESSION_INVALID), and the frontend network-failure decision logic is covered by the auth-state unit tests. Run `node scripts/browser-journey.mjs` where Chromium is available (install with `npm install --no-save playwright-core @sparticuz/chromium` on a host with libnss3) against a fresh harness database.
 - Email notifications: the notification system is in-app only. No existing code sends notification emails, so the Resend path is used for OTP and reset emails only.
