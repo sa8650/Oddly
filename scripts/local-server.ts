@@ -8,6 +8,7 @@ import http from "node:http";
 import { readFileSync, existsSync, mkdirSync, appendFileSync, statSync } from "node:fs";
 import path from "node:path";
 import { createFileD1, createMemoryR2 } from "../worker/__tests__/d1-file";
+import { applyMigrations } from "./migrate-local";
 import { handleApi } from "../worker/api";
 import type { Env } from "../worker/env";
 
@@ -18,11 +19,8 @@ mkdirSync(LOCAL, { recursive: true });
 const OUTBOX = path.join(LOCAL, "outbox.log");
 
 const { db, raw } = createFileD1(path.join(LOCAL, "oddly.db"));
-const hasSchema = raw.prepare("SELECT name FROM sqlite_master WHERE type='table' AND name='users'").get();
-if (!hasSchema) {
-  raw.exec(readFileSync(path.join(ROOT, "migrations/0001_init.sql"), "utf8"));
-  raw.exec(readFileSync(path.join(ROOT, "migrations/0002_seed_defaults.sql"), "utf8"));
-}
+const applied = applyMigrations(raw, path.join(ROOT, "migrations"));
+if (applied.length) console.log(`Applied migrations: ${applied.join(", ")}`);
 
 const env = {
   DB: db,
@@ -30,10 +28,7 @@ const env = {
   SESSION_SECRET: process.env.SESSION_SECRET ?? "local-harness-session-secret-0123456789",
   PAYMENT_OPERATIONS_ENABLED: "false",
   PAYMENT_ENCRYPTION_KEY: process.env.PAYMENT_ENCRYPTION_KEY ?? "local-harness-encryption-key-0123456789",
-  BOOTSTRAP_ADMIN_EMAIL: process.env.BOOTSTRAP_ADMIN_EMAIL,
-  BOOTSTRAP_ADMIN_PASSWORD: process.env.BOOTSTRAP_ADMIN_PASSWORD,
-  RESEND_API_KEY: "local-harness",
-  EMAIL_FROM: "Oddly <local@oddly.test>",
+  ADMIN_BOOTSTRAP_SECRET: process.env.ADMIN_BOOTSTRAP_SECRET,
 } as unknown as Env;
 
 // Intercept only the outbound email provider call; everything else is real network.

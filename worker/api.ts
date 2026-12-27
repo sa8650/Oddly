@@ -229,6 +229,11 @@ async function routeAdmin(
   if (path === "/api/admin/audit" && method === "GET") return admin.auditLog(env, a, url);
   if (path === "/api/admin/settings" && method === "GET") return admin.getAdminSettings(env, a);
   if (path === "/api/admin/settings" && method === "PATCH") return admin.updateAdminSettings(env, a, me, await readJson(request), ip);
+  if (path === "/api/admin/email-config" && method === "GET") return admin.getEmailConfig(env, a);
+  if (path === "/api/admin/email-config/api-key" && method === "PUT") return admin.saveEmailApiKey(env, a, me, await readJson(request), ip);
+  if (path === "/api/admin/email-config/api-key/clear" && method === "POST") return admin.clearEmailApiKey(env, a, me, await readJson(request), ip);
+  if (path === "/api/admin/email-config/sender" && method === "PUT") return admin.saveEmailSender(env, a, me, await readJson(request), ip);
+  if (path === "/api/admin/email-config/test" && method === "POST") return admin.sendEmailTest(env, a, me, ip);
   if (path === "/api/admin/categories" && method === "GET") return admin.listCategories(env, a);
   if (path === "/api/admin/categories" && method === "POST") return admin.createCategory(env, a, me, await readJson(request), ip);
   const catMatch = path.match(/^\/api\/admin\/categories\/(\d+)$/);

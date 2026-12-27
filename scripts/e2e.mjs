@@ -4,7 +4,9 @@ import { readFileSync, existsSync } from "node:fs";
 
 const BASE = process.env.BASE ?? "http://localhost:8788";
 const OUTBOX = process.env.OUTBOX ?? ".local/outbox.log";
-const ADMIN = { email: process.env.ADMIN_EMAIL ?? "admin@oddly.test", password: process.env.ADMIN_PASSWORD ?? "local-admin-pass-123" };
+const ADMIN = { email: process.env.ADMIN_EMAIL ?? "admin@oddly.test", password: process.env.ADMIN_PASSWORD ?? "Local-Admin-Pass-123!" };
+const BOOTSTRAP_SECRET = process.env.ADMIN_BOOTSTRAP_SECRET ?? "local-bootstrap-secret-0123456789";
+const RESEND_TEST_KEY = "re_e2e_harness_key_0123456789abcdef";
 const RUN = Date.now().toString(36);
 const RATE_HEADERS = { "x-forwarded-for": `10.${(Date.now() >> 8) & 255}.${Date.now() & 255}.${Math.floor(Math.random() * 250) + 1}` };
 const results = [];
@@ -89,10 +91,14 @@ async function me(c) {
 console.log("== Setup");
 const admin = new Client("admin");
 {
-  const b = await admin.post("/api/setup/bootstrap-admin", ADMIN);
-  check(b.status === 200 || b.status === 201 || b.status === 404, "bootstrap superadmin (404 once one exists)", b);
+  const b = await admin.req("POST", "/api/setup/bootstrap-admin", ADMIN, { "x-admin-bootstrap-secret": BOOTSTRAP_SECRET });
+  check(b.status === 201 || b.status === 404, "bootstrap superadmin with ADMIN_BOOTSTRAP_SECRET (404 once one exists)", b);
   const r = await admin.post("/api/auth/login", ADMIN);
   check(r.status === 200, "admin login", r);
+  const k = await admin.req("PUT", "/api/admin/email-config/api-key", { apiKey: RESEND_TEST_KEY });
+  check(k.status === 200 && !JSON.stringify(k.body).includes(RESEND_TEST_KEY), "email: API key saved through the admin console API (not echoed)", k);
+  const snd = await admin.req("PUT", "/api/admin/email-config/sender", { senderAddress: "Oddly <local@oddly.test>" });
+  check(snd.status === 200, "email: sender address saved", snd);
 }
 const RUN_ID = RUN.slice(-4);
 const alice = await register("alice", `alice+${RUN}@test.local`, "alice-password-1", `alice${RUN_ID}`);

@@ -4,9 +4,6 @@ export interface Env {
   SESSION_SECRET: string;
   PAYMENT_OPERATIONS_ENABLED?: string;
   PAYMENT_ENCRYPTION_KEY?: string;
-  BOOTSTRAP_ADMIN_EMAIL?: string;
-  BOOTSTRAP_ADMIN_PASSWORD?: string;
-  RESEND_API_KEY?: string;
-  EMAIL_FROM?: string;
+  ADMIN_BOOTSTRAP_SECRET?: string;
   APP_ORIGIN?: string;
 }

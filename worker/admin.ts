@@ -1,10 +1,12 @@
 import type { Env } from "./env";
 import type { SessionUser, AdminContext } from "./db";
-import { getSettings, auditStmt, requirePermission, notifyStmt, n } from "./db";
+import { getSettings, auditStmt, requirePermission, notifyStmt, n, rateLimit } from "./db";
 import { HttpError, now, uid, asInt, asString, asEnum, readJson, json, toUnits } from "./lib";
 import { ADMIN_ROLES } from "./constants";
 import { listAdminMarkets } from "./markets";
 import { paymentsEnabled } from "./payments";
+import { sendEmail } from "./email";
+import { credentialRow, deleteCredentialStmt, saveCredentialStmt, setPlatformValueStmt, secretsMatch } from "./secrets";
 
 export async function dashboard(env: Env, admin: AdminContext): Promise<Response> {
   requirePermission(admin, "dashboard.view");
@@ -282,35 +284,159 @@ export async function disableAdmin(env: Env, admin: AdminContext, actor: Session
   return json({ ok: true });
 }
 
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
+function bootstrapPasswordRule(v: unknown): string {
+  const p = asString(v, "Password", 14, 200)!;
+  if (!/[a-z]/.test(p) || !/[A-Z]/.test(p) || !/[0-9]/.test(p) || !/[^A-Za-z0-9]/.test(p)) {
+    throw new HttpError(400, "Administrator password must be at least 14 characters and include upper and lower case letters, a number, and a symbol.", "VALIDATION");
+  }
+  return p;
+}
+
+/**
+ * One-time bootstrap of the first superadmin. Authenticated by the ADMIN_BOOTSTRAP_SECRET header.
+ * Once any superadmin exists, the route returns 404 and cannot create another.
+ * An existing account keeps its password; only its email is marked verified.
+ */
 export async function bootstrapSuperadmin(env: Env, req: Request, body: Record<string, unknown>, ip: string): Promise<Response> {
+  const db = env.DB;
+  const notFound = () => new HttpError(404, "Not found.", "NOT_FOUND");
+  if (!env.ADMIN_BOOTSTRAP_SECRET) throw notFound();
+  const existing = await db.prepare("SELECT 1 FROM admin_users WHERE role = 'superadmin'").first();
+  if (existing) throw notFound();
+  await rateLimit(db, `bootstrap:ip:${ip}`, 5, 3600);
+  const provided = req.headers.get("x-admin-bootstrap-secret") ?? "";
+  if (!(await secretsMatch(provided, env.ADMIN_BOOTSTRAP_SECRET))) {
+    throw new HttpError(401, "Bootstrap authorization failed.", "BAD_CREDENTIALS");
+  }
   const email = String(body.email ?? "").trim().toLowerCase();
-  const password = String(body.password ?? "");
-  if (!env.BOOTSTRAP_ADMIN_EMAIL || !env.BOOTSTRAP_ADMIN_PASSWORD) throw new HttpError(404, "Not found.", "NOT_FOUND");
-  const existing = await env.DB.prepare("SELECT 1 FROM admin_users WHERE role = 'superadmin'").first();
-  if (existing) throw new HttpError(404, "Not found.", "NOT_FOUND");
-  const { timingSafeEqual, hashPassword } = await import("./lib");
-  if (!timingSafeEqual(email, env.BOOTSTRAP_ADMIN_EMAIL.toLowerCase()) || !timingSafeEqual(password, env.BOOTSTRAP_ADMIN_PASSWORD)) {
-    throw new HttpError(401, "Bootstrap credentials are invalid.", "BAD_CREDENTIALS");
-  }
+  if (email.length > 254 || !EMAIL_RE.test(email)) throw new HttpError(400, "Enter a valid administrator email address.", "VALIDATION");
   const at = now();
-  const user = await env.DB.prepare("SELECT id FROM users WHERE email = ?").bind(email).first<{ id: string }>();
-  let userId = user?.id;
-  if (!userId) {
-    userId = uid();
-    const { generatePublicId } = await import("./users");
-    const pid = await generatePublicId(env.DB);
-    await env.DB.batch([
-      env.DB.prepare("INSERT INTO users (id, public_id, email, password_hash, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
-        .bind(userId, pid, email, await hashPassword(password), at, at, at),
-      env.DB.prepare("INSERT INTO balances (user_id, available_units, reserved_units, updated_at) VALUES (?, 0, 0, ?)").bind(userId, at),
-    ]);
+  const user = await db.prepare("SELECT id, status FROM users WHERE email = ?").bind(email).first<{ id: string; status: string }>();
+  if (user && user.status !== "active") throw new HttpError(409, "This account cannot be made an administrator.", "ACCOUNT_UNAVAILABLE");
+  const { hashPassword } = await import("./lib");
+  const stmts: D1PreparedStatement[] = [];
+  let userId: string;
+  let accountCreated = false;
+  if (user) {
+    userId = user.id;
+    stmts.push(db.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?), updated_at = ? WHERE id = ?").bind(at, at, userId));
   } else {
-    await env.DB.prepare("UPDATE users SET email_verified_at = COALESCE(email_verified_at, ?) WHERE id = ?").bind(at, userId).run();
+    const password = bootstrapPasswordRule(body.password);
+    userId = uid();
+    accountCreated = true;
+    const { generatePublicId } = await import("./users");
+    const pid = await generatePublicId(db);
+    stmts.push(
+      db
+        .prepare("INSERT INTO users (id, public_id, email, password_hash, email_verified_at, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?)")
+        .bind(userId, pid, email, await hashPassword(password), at, at, at)
+    );
+    stmts.push(db.prepare("INSERT INTO balances (user_id, available_units, reserved_units, updated_at) VALUES (?, 0, 0, ?)").bind(userId, at));
   }
-  await env.DB.batch([
-    env.DB.prepare("INSERT INTO admin_users (user_id, role, created_by, created_at) VALUES (?, 'superadmin', 'bootstrap', ?)").bind(userId, at),
-    auditStmt(env.DB, { actor: userId, action: "admin.bootstrap", entityType: "user", entityId: userId, after: { role: "superadmin" }, ip }, at),
+  stmts.push(
+    db
+      .prepare("INSERT INTO admin_users (user_id, role, created_by, created_at) SELECT ?, 'superadmin', 'bootstrap', ? WHERE NOT EXISTS (SELECT 1 FROM admin_users WHERE role = 'superadmin')")
+      .bind(userId, at)
+  );
+  const results = await db.batch(stmts);
+  const granted = (results[results.length - 1]?.meta?.changes ?? 0) > 0;
+  if (!granted) throw notFound();
+  await db.batch([
+    auditStmt(db, { actor: userId, action: "admin.bootstrap", entityType: "user", entityId: userId, after: { role: "superadmin", accountCreated }, ip }, at),
   ]);
-  void req;
-  return json({ ok: true, message: "Superadmin created. Sign in, then remove the bootstrap secrets from Cloudflare Pages." }, 201);
+  return json({ ok: true, message: "Superadmin created. Sign in, then remove ADMIN_BOOTSTRAP_SECRET from Cloudflare Pages." }, 201);
+}
+
+const SENDER_KEYS = ["email_from", "email_test_at", "email_test_ok", "email_test_message"];
+
+async function emailStatus(db: D1Database) {
+  const rows = await db
+    .prepare(`SELECT key, value FROM platform_settings WHERE key IN (${SENDER_KEYS.map(() => "?").join(",")})`)
+    .bind(...SENDER_KEYS)
+    .all<{ key: string; value: string }>();
+  const map: Record<string, string> = Object.fromEntries((rows.results ?? []).map((r) => [r.key, r.value]));
+  const cred = await credentialRow(db, "resend");
+  return {
+    provider: "resend",
+    apiKeyConfigured: !!cred,
+    apiKeyUpdatedAt: cred?.updated_at ?? null,
+    senderAddress: map.email_from ?? "",
+    configured: !!cred && !!map.email_from,
+    lastTest: map.email_test_at ? { at: Number(map.email_test_at), ok: map.email_test_ok === "true", message: map.email_test_message ?? "" } : null,
+  };
+}
+
+function parseSender(v: unknown): string {
+  const s = asString(v, "Sender address", 3, 200)!.trim();
+  if (/[\u0000-\u001f]/.test(s)) throw new HttpError(400, "Sender address contains invalid characters.", "VALIDATION");
+  const m = s.match(/^(.*)<([^<>]+)>$/);
+  const address = (m ? m[2] : s).trim();
+  if (m && (m[1].trim().length > 60 || /["<>]/.test(m[1]))) throw new HttpError(400, "Sender display name is invalid.", "VALIDATION");
+  if (address.length > 254 || !EMAIL_RE.test(address)) {
+    throw new HttpError(400, "Enter a valid sender address, for example Oddly <noreply@example.com>.", "VALIDATION");
+  }
+  return s;
+}
+
+export async function getEmailConfig(env: Env, admin: AdminContext): Promise<Response> {
+  requirePermission(admin, "settings.view");
+  return json(await emailStatus(env.DB));
+}
+
+export async function saveEmailApiKey(env: Env, admin: AdminContext, actor: SessionUser, body: Record<string, unknown>, ip: string): Promise<Response> {
+  requirePermission(admin, "settings.edit");
+  const key = asString(body.apiKey, "API key", 20, 200)!.trim();
+  if (!/^re_[A-Za-z0-9_]{16,}$/.test(key)) throw new HttpError(400, "That does not look like a Resend API key.", "VALIDATION");
+  const at = now();
+  await env.DB.batch([
+    await saveCredentialStmt(env, env.DB, "resend", key, actor.id, at),
+    auditStmt(env.DB, { actor: actor.id, action: "email.api_key.saved", entityType: "integration", entityId: "resend", after: { apiKeyConfigured: true }, ip }, at),
+  ]);
+  return json({ ok: true, message: "API key saved and encrypted." });
+}
+
+export async function clearEmailApiKey(env: Env, admin: AdminContext, actor: SessionUser, body: Record<string, unknown>, ip: string): Promise<Response> {
+  requirePermission(admin, "settings.edit");
+  if (body.confirm !== "REMOVE") throw new HttpError(400, "Type REMOVE to confirm removing the API key.", "CONFIRMATION_REQUIRED");
+  const at = now();
+  await env.DB.batch([
+    deleteCredentialStmt(env.DB, "resend"),
+    auditStmt(env.DB, { actor: actor.id, action: "email.api_key.removed", entityType: "integration", entityId: "resend", after: { apiKeyConfigured: false }, ip }, at),
+  ]);
+  return json({ ok: true, message: "API key removed." });
+}
+
+export async function saveEmailSender(env: Env, admin: AdminContext, actor: SessionUser, body: Record<string, unknown>, ip: string): Promise<Response> {
+  requirePermission(admin, "settings.edit");
+  const sender = parseSender(body.senderAddress);
+  const prev = await env.DB.prepare("SELECT value FROM platform_settings WHERE key = 'email_from'").first<{ value: string }>();
+  const at = now();
+  await env.DB.batch([
+    setPlatformValueStmt(env.DB, "email_from", sender, "string", actor.id, at),
+    auditStmt(env.DB, { actor: actor.id, action: "email.sender.changed", entityType: "integration", entityId: "resend", before: { senderAddress: prev?.value ?? "" }, after: { senderAddress: sender }, ip }, at),
+  ]);
+  return json({ ok: true, message: "Sender address saved." });
+}
+
+export async function sendEmailTest(env: Env, admin: AdminContext, actor: SessionUser, ip: string): Promise<Response> {
+  requirePermission(admin, "settings.edit");
+  await rateLimit(env.DB, `email-test:${actor.id}`, 5, 600);
+  const result = await sendEmail(
+    env,
+    actor.email,
+    "Oddly test email",
+    "This is a test message from Oddly. If you received it, the configured email provider accepted the request."
+  );
+  const at = now();
+  const ok = result.ok;
+  const message = ok ? "Resend accepted the test email. Check the inbox of the signed-in administrator." : result.error ?? "The test email failed.";
+  await env.DB.batch([
+    setPlatformValueStmt(env.DB, "email_test_at", String(at), "int", actor.id, at),
+    setPlatformValueStmt(env.DB, "email_test_ok", ok ? "true" : "false", "bool", actor.id, at),
+    setPlatformValueStmt(env.DB, "email_test_message", message, "string", actor.id, at),
+    auditStmt(env.DB, { actor: actor.id, action: "email.test", entityType: "integration", entityId: "resend", after: { ok, code: result.code ?? null }, ip }, at),
+  ]);
+  return json({ ok, message, code: result.code ?? null, at });
 }
