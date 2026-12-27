@@ -17,9 +17,11 @@ npm install
 npm run typecheck
 npm test
 npm run build
-PORT=8788 BOOTSTRAP_ADMIN_EMAIL=admin@example.test BOOTSTRAP_ADMIN_PASSWORD=<local-only> npx tsx scripts/local-server.ts
+PORT=8788 ADMIN_BOOTSTRAP_SECRET=<local-only-random-value> npx tsx scripts/local-server.ts
 ```
-The harness serves `dist/`, applies the migrations to `.local/oddly.db`, and writes outbound verification emails to `.local/outbox.log`. It is for verification only.
+The harness serves `dist/`, applies every migration in `migrations/` to `.local/oddly.db` (tracked in `d1_migrations`), and writes outbound emails to `.local/outbox.log` instead of calling Resend. It is for verification only.
+
+Local setup: copy `.dev.vars.example` to `.dev.vars` and replace the placeholder values. Set `ADMIN_BOOTSTRAP_SECRET` in the shell for the harness, then create the first superadmin with the request shown in `DEPLOYMENT.md`. Save a Resend key and sender in Admin Console > Settings > Email configuration; the harness then records the verification codes it would have sent.
 
 Credits are stored as integer units (1 Credit = 100 units). Prices are whole cents from 1 to 99.
 

@@ -1,5 +1,5 @@
 import { Link, NavLink, Route, Routes, useNavigate, useParams } from "react-router-dom";
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { api, ApiError, newKey } from "../lib/api";
 import { useAsync } from "../lib/useAsync";
 import { useAuth } from "../lib/auth";
@@ -604,6 +604,7 @@ function AdminSettings() {
     }
   };
   return (
+    <div className="flex flex-col gap-4">
     <Panel title="Platform settings" action={<Button variant="primary" size="sm" loading={busy} disabled={Object.keys(draft).length === 0} onClick={save}>Save {Object.keys(draft).length || ""}</Button>}>
       <div className="flex flex-col gap-3">
         <p className="text-base text-ink-2">Changes take effect immediately, without a redeploy. Secrets are not editable here.</p>
@@ -630,6 +631,212 @@ function AdminSettings() {
             </div>
           ))}
         </div>
+      </div>
+    </Panel>
+    <EmailConfigPanel />
+    </div>
+  );
+}
+
+type EmailStatus = {
+  provider: string;
+  apiKeyConfigured: boolean;
+  apiKeyUpdatedAt: number | null;
+  senderAddress: string;
+  configured: boolean;
+  lastTest: { at: number; ok: boolean; message: string } | null;
+};
+
+function EmailConfigPanel() {
+  const { data, error, loading, reload } = useAsync(() => api<EmailStatus>("/api/admin/email-config", { method: "GET" }), []);
+  const [keyInput, setKeyInput] = useState("");
+  const [keyError, setKeyError] = useState<string | null>(null);
+  const [sender, setSender] = useState<string | null>(null);
+  const [senderError, setSenderError] = useState<string | null>(null);
+  const [confirming, setConfirming] = useState(false);
+  const [confirmText, setConfirmText] = useState("");
+  const [busy, setBusy] = useState<null | "key" | "sender" | "test" | "clear">(null);
+  const inFlight = useRef(false);
+  const [err, setErr] = useState<unknown>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const [testResult, setTestResult] = useState<{ ok: boolean; message: string } | null>(null);
+
+  if (loading && !data) return <Panel title="Email configuration"><Spinner /></Panel>;
+  if (error) return <Panel title="Email configuration"><Notice tone="error">{error}</Notice></Panel>;
+  if (!data) return null;
+
+  // Runs one action at a time; a ref blocks duplicate submissions before React re-renders.
+  const run = async (kind: "key" | "sender" | "test" | "clear", fn: () => Promise<boolean>): Promise<boolean> => {
+    if (inFlight.current) return false;
+    inFlight.current = true;
+    setBusy(kind);
+    setErr(null);
+    setOk(null);
+    try {
+      return await fn();
+    } catch (e) {
+      setErr(e);
+      return false;
+    } finally {
+      inFlight.current = false;
+      setBusy(null);
+    }
+  };
+
+  const saveKey = async () => {
+    const k = keyInput.trim();
+    if (!k) return setKeyError("Enter the Resend API key.");
+    if (!/^re_/.test(k)) return setKeyError("Resend API keys start with re_.");
+    setKeyError(null);
+    const saved = await run("key", async () => {
+      await api("/api/admin/email-config/api-key", { method: "PUT", body: { apiKey: k } });
+      return true;
+    });
+    if (saved) {
+      setKeyInput("");
+      setOk("API key saved and encrypted. It cannot be displayed again.");
+      reload();
+    }
+  };
+
+  const saveSender = async () => {
+    const v = (sender ?? data.senderAddress).trim();
+    if (!v) return setSenderError("Enter a sender address.");
+    setSenderError(null);
+    const saved = await run("sender", async () => {
+      await api("/api/admin/email-config/sender", { method: "PUT", body: { senderAddress: v } });
+      return true;
+    });
+    if (saved) {
+      setSender(null);
+      setOk("Sender address saved.");
+      reload();
+    }
+  };
+
+  const sendTest = async () => {
+    setTestResult(null);
+    await run("test", async () => {
+      const r = await api<{ ok: boolean; message: string }>("/api/admin/email-config/test", { method: "POST", body: {} });
+      setTestResult(r);
+      return true;
+    });
+    reload();
+  };
+
+  const clearKey = async () => {
+    const removed = await run("clear", async () => {
+      await api("/api/admin/email-config/api-key/clear", { method: "POST", body: { confirm: confirmText } });
+      return true;
+    });
+    if (removed) {
+      setConfirming(false);
+      setConfirmText("");
+      setTestResult(null);
+      setOk("API key removed.");
+      reload();
+    }
+  };
+
+  const last = data.lastTest;
+  return (
+    <Panel title="Email configuration" action={<span className="text-sm text-ink-3">Provider: Resend</span>}>
+      <div className="flex flex-col gap-4">
+        <p className="text-base text-ink-2">
+          Used for verification and password reset codes. The API key is encrypted before it is stored and is never shown again. Only the sender address is visible here.
+        </p>
+        <div className="grid md:grid-cols-2 gap-3">
+          <div className="flex flex-col gap-1">
+            <span className="text-sm text-ink-3">API key status</span>
+            <span className={data.apiKeyConfigured ? "text-base text-yes" : "text-base text-ink-2"}>
+              {data.apiKeyConfigured ? "API key configured" : "Not configured"}
+            </span>
+            {data.apiKeyUpdatedAt ? <span className="text-xs text-ink-3">Updated {dateTime(data.apiKeyUpdatedAt)}</span> : null}
+          </div>
+          <div className="flex flex-col gap-1">
+            <span className="text-sm text-ink-3">Email delivery</span>
+            <span className={data.configured ? "text-base text-yes" : "text-base text-warn"}>
+              {data.configured ? "Ready" : "Incomplete: add an API key and sender address"}
+            </span>
+          </div>
+        </div>
+
+        {err ? <ActionError e={err} /> : null}
+        {ok ? <Notice tone="success">{ok}</Notice> : null}
+
+        <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void saveKey(); }}>
+          <Field label="Resend API key" error={keyError} hint={data.apiKeyConfigured ? "Enter a new key only to replace the saved one." : "Starts with re_. Stored encrypted."}>
+            <input
+              type="password"
+              autoComplete="new-password"
+              spellCheck={false}
+              value={keyInput}
+              disabled={busy !== null}
+              onChange={(e) => setKeyInput(e.target.value)}
+              placeholder={data.apiKeyConfigured ? "Replace API key" : "re_..."}
+              className="tabular"
+            />
+          </Field>
+          <div>
+            <Button type="submit" variant="primary" size="sm" loading={busy === "key"} disabled={busy !== null || !keyInput.trim()}>
+              {data.apiKeyConfigured ? "Replace API key" : "Save API key"}
+            </Button>
+          </div>
+        </form>
+
+        <form className="flex flex-col gap-2" onSubmit={(e) => { e.preventDefault(); void saveSender(); }}>
+          <Field label="Sender address" error={senderError} hint="For example: Oddly <noreply@yourdomain.com>. The domain must be verified in Resend.">
+            <input
+              type="text"
+              value={sender ?? data.senderAddress}
+              disabled={busy !== null}
+              onChange={(e) => setSender(e.target.value)}
+              placeholder="Oddly <noreply@yourdomain.com>"
+              maxLength={200}
+            />
+          </Field>
+          <div>
+            <Button type="submit" variant="outline" size="sm" loading={busy === "sender"} disabled={busy !== null || !(sender ?? data.senderAddress).trim()}>
+              Save sender address
+            </Button>
+          </div>
+        </form>
+
+        <div className="flex flex-col gap-2 border-t border-border pt-3">
+          <div className="flex flex-wrap items-center gap-2">
+            <Button variant="outline" size="sm" loading={busy === "test"} disabled={busy !== null || !data.configured} onClick={sendTest}>
+              Send test email
+            </Button>
+            <span className="text-xs text-ink-3">Sends to your administrator address.</span>
+          </div>
+          {testResult ? <Notice tone={testResult.ok ? "success" : "error"}>{testResult.message}</Notice> : null}
+          {last && !testResult ? (
+            <Notice tone={last.ok ? "success" : "error"}>
+              Last test {dateTime(last.at)}: {last.message}
+            </Notice>
+          ) : null}
+        </div>
+
+        {data.apiKeyConfigured ? (
+          <div className="flex flex-col gap-2 border-t border-border pt-3">
+            {!confirming ? (
+              <div>
+                <Button variant="danger" size="sm" disabled={busy !== null} onClick={() => setConfirming(true)}>Remove API key</Button>
+              </div>
+            ) : (
+              <div className="flex flex-col gap-2">
+                <Notice tone="warn">Removing the key stops all verification and password reset emails until a new key is saved.</Notice>
+                <Field label="Type REMOVE to confirm">
+                  <input value={confirmText} onChange={(e) => setConfirmText(e.target.value)} autoComplete="off" disabled={busy !== null} />
+                </Field>
+                <div className="flex gap-2">
+                  <Button variant="danger" size="sm" loading={busy === "clear"} disabled={busy !== null || confirmText !== "REMOVE"} onClick={clearKey}>Confirm removal</Button>
+                  <Button variant="ghost" size="sm" disabled={busy !== null} onClick={() => { setConfirming(false); setConfirmText(""); }}>Cancel</Button>
+                </div>
+              </div>
+            )}
+          </div>
+        ) : null}
       </div>
     </Panel>
   );

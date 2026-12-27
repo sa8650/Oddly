@@ -1,0 +1,4 @@
+SESSION_SECRET=replace-with-at-least-32-random-characters
+PAYMENT_OPERATIONS_ENABLED=false
+PAYMENT_ENCRYPTION_KEY=replace-with-a-random-local-key
+ADMIN_BOOTSTRAP_SECRET=replace-with-a-random-local-bootstrap-secret

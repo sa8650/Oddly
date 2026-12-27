@@ -8,39 +8,73 @@
 ## Bindings (Pages Settings > Bindings, separately for Production and Preview)
 - D1 database bound as `DB`.
 - R2 bucket bound as `R2`.
-- Application code reads `env.DB` and `env.R2` only.
-
-## Plain variables (Pages Settings > Variables and Secrets, type "Text")
-- `EMAIL_FROM` (optional, sender address for verification email).
-- `APP_ORIGIN` (optional, for the origin check, for example `https://oddly.example`).
 
 ## Encrypted secrets (Pages Settings > Variables and Secrets, type "Secret")
-- `SESSION_SECRET`
-- `PAYMENT_OPERATIONS_ENABLED` = `false` (must be exactly `false`; the Admin Console cannot change it)
-- `PAYMENT_ENCRYPTION_KEY` (required before any payout details are stored)
-- `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (remove after creating the first superadmin)
-- `RESEND_API_KEY` (optional; without it, verification codes cannot be delivered)
+Set these separately for Production and Preview.
 
-Never commit secret values to Git. Local values belong in `.dev.vars`, which is gitignored.
+- `SESSION_SECRET`. Required. At least 32 characters. Signs sessions and OTP codes, and derives the key that encrypts stored integration credentials (the Resend API key). Changing it signs everyone out and makes a saved Resend key unreadable; the administrator must then save the key again in Admin Settings.
+- `PAYMENT_OPERATIONS_ENABLED` = `false`. Must be exactly `false`. The Admin Console cannot change it.
+- `PAYMENT_ENCRYPTION_KEY`. Required before any payout details are stored.
+- `ADMIN_BOOTSTRAP_SECRET`. Required only until the first superadmin exists. Remove it afterwards (see First run).
 
-- `SESSION_SECRET`
-- `PAYMENT_OPERATIONS_ENABLED=false`. Keep `false`. The Admin Console cannot change it.
-- `PAYMENT_ENCRYPTION_KEY` (required before any payout details are stored)
-- `BOOTSTRAP_ADMIN_EMAIL`, `BOOTSTRAP_ADMIN_PASSWORD` (remove after creating the first superadmin)
-- `RESEND_API_KEY` and `EMAIL_FROM` (optional; without them, codes cannot be delivered)
+Never commit secret values to Git. Local values belong in `.dev.vars`, which is gitignored. A template with placeholder values is in `.dev.vars.example`.
 
-Plain variables: none are required. `APP_ORIGIN` is optional for the origin check.
+## Not required in Cloudflare
+- `RESEND_API_KEY` and `EMAIL_FROM` are not environment variables. Enter the Resend API key and sender address in Admin Console > Settings > Email configuration. The key is encrypted with a key derived from `SESSION_SECRET` (HKDF-SHA256, AES-GCM) and stored in the D1 table `integration_credentials`. It is never returned by any API and never stored in `platform_settings`.
+- `BOOTSTRAP_ADMIN_EMAIL` and `BOOTSTRAP_ADMIN_PASSWORD` are removed. They are replaced by `ADMIN_BOOTSTRAP_SECRET`.
+
+## Plain variables (optional)
+- `APP_ORIGIN` (for the origin check, for example `https://oddly.example`).
 
 ## Migrations
-Apply in order with `npx wrangler d1 migrations apply <DATABASE_NAME> --remote`, where `<DATABASE_NAME>` is the name of the D1 database bound as `DB` (not the binding name). Requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in your shell, never committed. Migrations are forward-only. Never reset production. `0001_init.sql` creates the schema; `0002_seed_defaults.sql` inserts categories, system users, and platform settings only.
+Apply in order with `npx wrangler d1 migrations apply <DATABASE_NAME> --remote`, where `<DATABASE_NAME>` is the name of the D1 database bound as `DB` (not the binding name). Requires `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` in your shell, never committed.
+
+- Migrations are forward-only. Never reset production and never edit an applied migration.
+- `0001_init.sql` creates the schema. `0002_seed_defaults.sql` inserts categories, system users, and platform settings only.
+- `0003_integration_credentials.sql` adds the encrypted credential table. It creates a new table and changes no existing data.
+
+Before applying to production, apply to a copy of the database if one is available, and confirm the migration list with `npx wrangler d1 migrations list <DATABASE_NAME> --remote`.
 
 ## First run
-1. Deploy, apply migrations, set the secrets above.
-2. `POST /api/setup/bootstrap-admin` with the bootstrap credentials creates the first superadmin. This route only works while no superadmin exists.
-3. Remove the bootstrap secrets from Pages.
+1. Deploy, apply migrations, and set `SESSION_SECRET`, `PAYMENT_ENCRYPTION_KEY`, `PAYMENT_OPERATIONS_ENABLED=false`, and `ADMIN_BOOTSTRAP_SECRET`.
+2. Create the first superadmin once, from a trusted terminal. The request must include the secret in the `x-admin-bootstrap-secret` header and the CSRF header `x-oddly-request: 1`:
+
+   ```
+   curl -sS -X POST https://<your-site>/api/setup/bootstrap-admin \
+     -H "content-type: application/json" \
+     -H "x-oddly-request: 1" \
+     -H "x-admin-bootstrap-secret: $ADMIN_BOOTSTRAP_SECRET" \
+     -d '{"email":"admin@example.com","password":"<at least 14 characters, with upper and lower case, a number and a symbol>"}'
+   ```
+
+   - Success returns `201`. The route then returns `404` for every request, so it cannot create a second superadmin.
+   - If the email already belongs to an account, that account's password is kept unchanged. Its email is marked verified and it becomes the superadmin. The `password` field is only used when the account is new.
+   - Wrong secret returns `401`. Requests are rate limited to 5 per hour per client IP.
+   - Do not put the secret in shell history or chat. Use an environment variable on a trusted machine.
+3. Remove `ADMIN_BOOTSTRAP_SECRET` from Pages Settings (Production and Preview) and redeploy or let the next deployment pick it up.
+4. Sign in as the superadmin. Go to Admin Console > Settings > Email configuration:
+   - Save the Resend API key (starts with `re_`).
+   - Set the sender address, for example `Oddly <noreply@yourdomain.com>`. The domain must be verified in Resend.
+   - Click Send test email. It goes to the signed-in administrator's address and shows the provider's answer.
+5. Until a key and sender are saved, signup verification, resend verification, and password reset fail with a clear "Email is not configured" message. Nothing reports a success it did not get.
+
+## Email configuration API (admin only)
+All routes require a signed-in administrator with `settings.view` (read) or `settings.edit` (write), and the CSRF header.
+
+- `GET /api/admin/email-config`: status only (`apiKeyConfigured`, `senderAddress`, `configured`, `lastTest`). Never includes the key.
+- `PUT /api/admin/email-config/api-key` with `{"apiKey":"re_..."}`: saves or replaces the key.
+- `POST /api/admin/email-config/api-key/clear` with `{"confirm":"REMOVE"}`: removes the key.
+- `PUT /api/admin/email-config/sender` with `{"senderAddress":"..."}`: changes the sender.
+- `POST /api/admin/email-config/test`: sends a test email to the signed-in administrator. Rate limited to 5 per 10 minutes per administrator.
+
+Every change is written to the audit log with the actor, time, and IP. Audit records never contain key values.
+
+## Rotating or revoking the Resend key
+- Replace: save a new key in Admin Console. The old encrypted record is overwritten.
+- Revoke: use Remove API key in Admin Console, and also revoke the key in the Resend dashboard.
 
 ## Payment activation (not active)
 Funding and withdrawal flows are implemented behind `PAYMENT_OPERATIONS_ENABLED`. Enabling them requires a separate review of the payment provider, reconciliation procedure, and manual payout workflow. No real money moves while the flag is `false`.
 
 ## Deployment status
-Not deployed. No Cloudflare resources were created in this session.
+Not deployed. No Cloudflare resources were created or changed in this session. Cloudflare Dashboard configuration (bindings, secrets) and the first bootstrap have not been performed. Email delivery through Resend has not been verified against the real provider from the build sandbox, which cannot reach `api.resend.com`.
