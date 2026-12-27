@@ -74,12 +74,22 @@ function matchPath(pattern: string, pathname: string): Record<string, string> | 
 }
 
 export function dispatch(method: string, pathname: string): Match | null {
+  let best: Match | null = null;
+  let bestScore = -1;
   for (const r of routes) {
     if (r.method !== method) continue;
     const params = matchPath(r.path, pathname);
-    if (params) return { handler: r.handler, params, access: r.access || "public" };
+    if (!params) continue;
+    // Prefer routes with more literal segments — this keeps
+    // /markets/categories winning over /markets/:id regardless of
+    // registration order.
+    const literalCount = r.path.split("/").filter((p) => p && !p.startsWith(":")).length;
+    if (literalCount > bestScore) {
+      bestScore = literalCount;
+      best = { handler: r.handler, params, access: r.access || "public" };
+    }
   }
-  return null;
+  return best;
 }
 
 export { ApiError };
