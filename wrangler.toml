@@ -1,0 +1,40 @@
+name = "oddly"
+pages_build_output_dir = "dist"
+compatibility_date = "2024-09-23"
+compatibility_flags = ["nodejs_compat"]
+
+# ─────────────────────────────────────────────────────────────
+# BINDINGS
+# Replace the D1 `database_id` with the value produced by
+#   wrangler d1 create oddly-db
+# The bucket_name below must match the R2 bucket you create with
+#   wrangler r2 bucket create oddly-media
+# Do NOT commit real account/D1/R2 identifiers or secrets.
+# ─────────────────────────────────────────────────────────────
+
+[[d1_databases]]
+binding = "DB"
+database_name = "oddly-db"
+database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
+migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "oddly-media"
+preview_bucket_name = "oddly-media-preview"
+
+# Environment variables (NON-SECRET only). Secrets must be set via
+#   wrangler secret put <NAME>  (or the Cloudflare dashboard).
+[vars]
+ENVIRONMENT = "production"
+SITE_NAME = "Oddly"
+JWT_ISSUER = "oddly"
+TOKEN_TTL_SECONDS = "2592000"
+OTP_TTL_SECONDS = "600"
+EMAIL_PROVIDER = "log"
+TRANSFERS_ENABLED = "false"
+SIGNUP_CREDITS_ENABLED = "true"
+DEFAULT_SIGNUP_CREDITS = "1000"
+MAX_PROMO_CREDITS = "1000"
+MARKET_FEE_BPS = "0"
+MAINTENANCE_MODE = "false"
