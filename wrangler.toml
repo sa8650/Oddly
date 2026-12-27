@@ -1,7 +1,0 @@
-# Local development and tests only.
-# Production bindings and secrets live in Cloudflare Pages Settings.
-
-name = "oddly"
-pages_build_output_dir = "dist"
-compatibility_date = "2024-09-23"
-compatibility_flags = ["nodejs_compat"]
