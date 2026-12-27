@@ -10,7 +10,7 @@
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.test.json",
     "pages:dev": "wrangler pages dev dist --d1 DB --r2 R2 --compatibility-date=2024-09-23 --compatibility-flags=nodejs_compat --persist-to .wrangler/state",
     "test:engine": "tsx worker/engine/__tests__/engine.test.ts",
-    "test:integration": "tsx worker/__tests__/integration.test.ts && tsx worker/__tests__/integrations.test.ts && tsx worker/__tests__/nav.test.ts",
+    "test:integration": "tsx worker/__tests__/integration.test.ts && tsx worker/__tests__/integrations.test.ts && tsx worker/__tests__/nav.test.ts && tsx worker/__tests__/production-repair.test.ts",
     "test": "npm run test:engine && npm run test:integration",
     "test:e2e": "node scripts/e2e.mjs"
   },
@@ -20,7 +20,7 @@
     "react": "^18.3.1",
     "react-dom": "^18.3.1",
     "react-router-dom": "^7.18.8",
-    "recharts": "^2.12.7"
+    "recharts": "^3.11.3"
   },
   "devDependencies": {
     "@cloudflare/workers-types": "^4.20260702.1",

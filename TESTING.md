@@ -4,7 +4,15 @@
 
 - `npm run typecheck`: frontend, worker, and test configs. Passing.
 - `npm run test:engine`: 24 engine assertions (matching, settlement, pair types). Passing.
-- `npm run test:integration`: integration suite (42), credentials and bootstrap suite (77), and redirect suite (12). Passing.
+- `npm run test:integration`: integration suite (42), credentials and bootstrap suite (77), redirect suite (12), and production-repair suite (53). Passing.
+- `worker/__tests__/production-repair.test.ts` (53 checks, real router and SQLite, Resend mocked at `fetch`):
+  - Setup: `GET /api/setup/status` before/after bootstrap; bootstrap via the page body secret; wrong secret 401 without echo; second attempt and missing-secret both 404; two concurrent bootstraps yield exactly one superadmin and no orphan account; bootstrap admin can sign in, `/me` reports the role, dashboard loads, anonymous admin API is 401.
+  - Health: 200 with database up, 503 before migrations.
+  - Registration with verification OFF: 201 without contacting Resend, immediate login, `/me` and gated wallet endpoints work, signup reward paid; duplicate verified email gives 409 with `field=email`.
+  - Registration validation and rollback: invalid email/weak password/duplicate username return field-tagged 400/409; with verification ON and no email configured, registration returns 503 `EMAIL_FAILED`, leaves no user or balance row, and the same registration succeeds cleanly after email is configured, then OTP verify and login work.
+  - Verification toggle: an account created unverified while ON can sign in and use gated endpoints while OFF, is blocked again when ON is restored, and the toggle is written to the audit log.
+  - Appearance/branding: admin PATCH persists default theme/accent/site name/announcement/logo and exposes them publicly; invalid hex, theme, and unsafe logo URL are rejected; regular users cannot change settings.
+  - Public profile endpoint responds; market creation honors an uploaded image media id and rejects unknown media ids.
 - `npx tsx worker/__tests__/nav.test.ts`: 12 cases for the post-login redirect guard (`safeNext`). Passing.
 - `worker/__tests__/integrations.test.ts` (77 checks, real router and SQLite, Resend mocked at `fetch`):
   - Migrations: fresh database applies 0001 to 0003 in order; an existing 0001+0002 database upgrades by applying only 0003 with data preserved; migration SQL contains no comments.
@@ -54,5 +62,5 @@ Desktop 1440×900, tablet 900×1100, mobile 390×844. Markets, market detail, po
 - R2 media. The harness uses an in-memory R2 stand-in, so upload, validation, and authorization are tested but not the R2 service.
 - Payment modules while enabled. They are locked by design and only the locked behavior was tested.
 - Browser-driven forms beyond login and the email panel (order entry, comment posting, admin market creation), and visual review of tablet screenshots from this round.
-- The admin market form has no image or banner upload, although the API supports `market_image` and `market_banner`.
+- The admin market form now uploads `market_image`/`market_banner` media and passes the ids at creation (covered by the production-repair suite).
 - Email notifications: the notification system is in-app only. No existing code sends notification emails, so the Resend path is used for OTP and reset emails only.

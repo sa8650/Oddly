@@ -101,7 +101,7 @@ export async function createWithdrawal(env: Env, user: SessionUser, body: Record
        VALUES (?, ?, ?, ?, ?, ?, 'PENDING', ?, ?, ?, ?)`
     ).bind(id, user.id, methodId, amount, enc.ciphertext, enc.iv, `withdraw-reserve:${id}`, idem, at, at),
     ...ledgerMove(db, { userId: user.id, dAvail: -amount, dRes: amount, type: "WITHDRAWAL_RESERVE", idem: `withdraw-reserve:${id}`, memo: "Withdrawal reserve" }, at),
-    notifyStmt(db, user.id, "WITHDRAWAL_STATUS", "Withdrawal requested", `${credits} credits are reserved while your withdrawal is reviewed.`, "/wallet", at),
+    notifyStmt(db, user.id, "WITHDRAWAL_STATUS", "Withdrawal requested", `${credits} credits are reserved while your withdrawal is reviewed.`, "/portfolio", at),
   ]);
   return json({ request: { id, status: "PENDING", amountUnits: amount } }, 201);
 }
@@ -137,7 +137,7 @@ export async function adminReviewFunding(env: Env, admin: AdminContext, actor: S
   if (action === "REJECT") {
     await db.batch([
       db.prepare("UPDATE funding_requests SET status = 'REJECTED', review_reason = ?, reviewed_by = ?, reviewed_at = ?, updated_at = ? WHERE id = ? AND status = 'PENDING'").bind(reason, actor.id, at, at, id),
-      notifyStmt(db, row.user_id, "FUNDING_STATUS", "Add Money request rejected", reason, "/wallet", at),
+      notifyStmt(db, row.user_id, "FUNDING_STATUS", "Add Money request rejected", reason, "/portfolio", at),
       auditStmt(db, { actor: actor.id, action: "funding.reject", entityType: "funding_request", entityId: id, reason, ip }, at),
     ]);
     return json({ ok: true, status: "REJECTED" });
@@ -148,7 +148,7 @@ export async function adminReviewFunding(env: Env, admin: AdminContext, actor: S
     ...ledgerMove(db, { userId: row.user_id, dAvail: row.amount_units, dRes: 0, type: "FUNDING_CREDIT", idem: `funding:${id}`, memo: "Approved funding", actor: actor.id, creditClass: "CASH" }, at),
     db.prepare("INSERT INTO payment_ledger (id, direction, kind, reference_id, user_id, amount_units, external_reference, idempotency_key, created_by, created_at) VALUES (?, 'IN', 'FUNDING', ?, ?, ?, ?, ?, ?, ?)")
       .bind(uid(), id, row.user_id, row.amount_units, reference, `funding:${id}`, actor.id, at),
-    notifyStmt(db, row.user_id, "FUNDING_STATUS", "Add Money approved", "Your funding request was approved and credited.", "/wallet", at),
+    notifyStmt(db, row.user_id, "FUNDING_STATUS", "Add Money approved", "Your funding request was approved and credited.", "/portfolio", at),
     auditStmt(db, { actor: actor.id, action: "funding.approve", entityType: "funding_request", entityId: id, after: { amountUnits: row.amount_units }, reason, ip }, at),
   ]);
   return json({ ok: true, status: "APPROVED" });
@@ -197,14 +197,14 @@ export async function adminReviewWithdrawal(env: Env, admin: AdminContext, actor
   if (action === "APPROVE") {
     await db.batch([
       db.prepare("UPDATE withdrawal_requests SET status = 'APPROVED', reviewed_by = ?, reviewed_at = ?, review_reason = ?, updated_at = ? WHERE id = ? AND status = 'PENDING'").bind(actor.id, at, reason, at, id),
-      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal approved", "Your withdrawal was approved and is queued for payout.", "/wallet", at),
+      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal approved", "Your withdrawal was approved and is queued for payout.", "/portfolio", at),
       auditStmt(db, { actor: actor.id, action: "withdrawal.approve", entityType: "withdrawal_request", entityId: id, reason, ip }, at),
     ]);
   } else if (action === "REJECT") {
     await db.batch([
       db.prepare("UPDATE withdrawal_requests SET status = 'REJECTED', reviewed_by = ?, reviewed_at = ?, review_reason = ?, updated_at = ? WHERE id = ? AND status IN ('PENDING','APPROVED')").bind(actor.id, at, reason, at, id),
       ...ledgerMove(db, { userId: row.user_id, dAvail: row.amount_units, dRes: -row.amount_units, type: "WITHDRAWAL_RELEASE", idem: `withdraw-release:${id}`, memo: "Withdrawal rejected", actor: actor.id }, at),
-      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal rejected", `Your reserved credits were released. ${reason ?? ""}`.trim(), "/wallet", at),
+      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal rejected", `Your reserved credits were released. ${reason ?? ""}`.trim(), "/portfolio", at),
       auditStmt(db, { actor: actor.id, action: "withdrawal.reject", entityType: "withdrawal_request", entityId: id, reason, ip }, at),
     ]);
   } else if (action === "PROCESSING") {
@@ -219,7 +219,7 @@ export async function adminReviewWithdrawal(env: Env, admin: AdminContext, actor
       ...ledgerMove(db, { userId: row.user_id, dAvail: 0, dRes: -row.amount_units, type: "WITHDRAWAL_PAID", idem: `withdraw-paid:${id}`, memo: "Withdrawal paid", actor: actor.id, creditClass: "CASH" }, at),
       db.prepare("INSERT INTO payment_ledger (id, direction, kind, reference_id, user_id, amount_units, external_reference, idempotency_key, created_by, created_at) VALUES (?, 'OUT', 'WITHDRAWAL', ?, ?, ?, ?, ?, ?, ?)")
         .bind(uid(), id, row.user_id, row.amount_units, reference, `withdraw-paid:${id}`, actor.id, at),
-      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal paid", `Your payout was sent. Reference: ${reference}`, "/wallet", at),
+      notifyStmt(db, row.user_id, "WITHDRAWAL_STATUS", "Withdrawal paid", `Your payout was sent. Reference: ${reference}`, "/portfolio", at),
       auditStmt(db, { actor: actor.id, action: "withdrawal.paid", entityType: "withdrawal_request", entityId: id, after: { reference }, ip }, at),
     ]);
   }

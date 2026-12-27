@@ -34,6 +34,11 @@ function defaultsAsSettings(): Settings {
     email_verification_required: DEFAULTS.emailVerificationRequired,
     maintenance_mode: DEFAULTS.maintenanceMode,
     promo_max_credits: DEFAULTS.maxPromoCredits,
+    site_name: "Oddly",
+    default_theme: "system",
+    brand_accent_color: "#3D7BF6",
+    site_logo_url: "",
+    site_announcement: "",
   };
 }
 

@@ -127,7 +127,7 @@ export async function userAction(env: Env, admin: AdminContext, actor: SessionUs
     stmts.push(db.prepare("UPDATE sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL").bind(at, userId));
   }
   stmts.push(auditStmt(db, { actor: actor.id, action: `user.${action.toLowerCase()}`, entityType: "user", entityId: userId, before: { status: target.status }, after: { action, limit: body.limitCredits ?? null }, reason, ip }, at));
-  stmts.push(notifyStmt(db, userId, "ACCOUNT_STATUS", "Account update", `An administrator updated your account (${action.toLowerCase().replace(/_/g, " ")}). Reason: ${reason}`, "/settings/security", at));
+  stmts.push(notifyStmt(db, userId, "ACCOUNT_STATUS", "Account update", `An administrator updated your account (${action.toLowerCase().replace(/_/g, " ")}). Reason: ${reason}`, "/account", at));
   await db.batch(stmts);
   return json({ ok: true });
 }
@@ -146,8 +146,12 @@ export async function auditLog(env: Env, admin: AdminContext, url: URL): Promise
   return json({ entries: rows.results ?? [] });
 }
 
-const SETTING_RULES: Record<string, { type: "bool" | "int" | "string"; min?: number; max?: number; maxLen?: number; values?: string[] }> = {
+const SETTING_RULES: Record<string, { type: "bool" | "int" | "string"; min?: number; max?: number; maxLen?: number; values?: string[]; allowEmpty?: boolean }> = {
   site_name: { type: "string", maxLen: 60 },
+  default_theme: { type: "string", values: ["light", "dark", "system"] },
+  brand_accent_color: { type: "string", maxLen: 7 },
+  site_logo_url: { type: "string", maxLen: 500, allowEmpty: true },
+  site_announcement: { type: "string", maxLen: 300, allowEmpty: true },
   default_language: { type: "string", values: ["en"] },
   maintenance_mode: { type: "bool" },
   registration_enabled: { type: "bool" },
@@ -194,8 +198,14 @@ export async function updateAdminSettings(env: Env, admin: AdminContext, actor: 
     } else if (rule.type === "int") {
       stored = String(asInt(value, key, rule.min ?? 0, rule.max ?? Number.MAX_SAFE_INTEGER));
     } else {
-      const s = asString(value, key, 1, rule.maxLen ?? 200)!;
+      const s = rule.allowEmpty && value === "" ? "" : asString(value, key, 1, rule.maxLen ?? 200)!;
       if (rule.values && !rule.values.includes(s)) throw new HttpError(400, `${key} has an invalid value.`, "VALIDATION");
+      if (key === "brand_accent_color" && !/^#[0-9a-fA-F]{6}$/.test(s)) {
+        throw new HttpError(400, "Brand accent color must be a hex color like #3D7BF6.", "VALIDATION");
+      }
+      if (key === "site_logo_url" && s !== "" && !/^(https:\/\/|\/api\/media\/|\/)/.test(s)) {
+        throw new HttpError(400, "Logo URL must start with https:// or / (for example an uploaded media URL).", "VALIDATION");
+      }
       stored = s;
     }
     if (key === "transfer_max_credits" && Number(stored) < n(current, "transfer_min_credits")) {
@@ -295,18 +305,29 @@ function bootstrapPasswordRule(v: unknown): string {
 }
 
 /**
- * One-time bootstrap of the first superadmin. Authenticated by the ADMIN_BOOTSTRAP_SECRET header.
- * Once any superadmin exists, the route returns 404 and cannot create another.
+ * Setup state for the first-time administrator page. Determined solely by the
+ * existence of an active superadmin in D1 — never by browser state.
+ */
+export async function setupStatus(env: Env): Promise<Response> {
+  const row = await env.DB.prepare("SELECT 1 FROM admin_users WHERE role = 'superadmin' AND disabled_at IS NULL LIMIT 1").first();
+  return json({ needsSetup: !row, bootstrapConfigured: !!env.ADMIN_BOOTSTRAP_SECRET });
+}
+
+/**
+ * One-time bootstrap of the first superadmin. Authenticated by the ADMIN_BOOTSTRAP_SECRET,
+ * supplied either in the x-admin-bootstrap-secret header (API clients) or in the
+ * bootstrapSecret body field (the /admin/setup page). The secret is never echoed or logged.
+ * Once an active superadmin exists, the route returns 404 and cannot create another.
  * An existing account keeps its password; only its email is marked verified.
  */
 export async function bootstrapSuperadmin(env: Env, req: Request, body: Record<string, unknown>, ip: string): Promise<Response> {
   const db = env.DB;
   const notFound = () => new HttpError(404, "Not found.", "NOT_FOUND");
   if (!env.ADMIN_BOOTSTRAP_SECRET) throw notFound();
-  const existing = await db.prepare("SELECT 1 FROM admin_users WHERE role = 'superadmin'").first();
+  const existing = await db.prepare("SELECT 1 FROM admin_users WHERE role = 'superadmin' AND disabled_at IS NULL LIMIT 1").first();
   if (existing) throw notFound();
   await rateLimit(db, `bootstrap:ip:${ip}`, 5, 3600);
-  const provided = req.headers.get("x-admin-bootstrap-secret") ?? "";
+  const provided = req.headers.get("x-admin-bootstrap-secret") ?? (typeof body.bootstrapSecret === "string" ? body.bootstrapSecret : "");
   if (!(await secretsMatch(provided, env.ADMIN_BOOTSTRAP_SECRET))) {
     throw new HttpError(401, "Bootstrap authorization failed.", "BAD_CREDENTIALS");
   }
@@ -337,12 +358,25 @@ export async function bootstrapSuperadmin(env: Env, req: Request, body: Record<s
   }
   stmts.push(
     db
-      .prepare("INSERT INTO admin_users (user_id, role, created_by, created_at) SELECT ?, 'superadmin', 'bootstrap', ? WHERE NOT EXISTS (SELECT 1 FROM admin_users WHERE role = 'superadmin')")
+      .prepare(
+        "INSERT INTO admin_users (user_id, role, created_by, created_at) SELECT ?, 'superadmin', 'bootstrap', ? WHERE NOT EXISTS (SELECT 1 FROM admin_users WHERE role = 'superadmin' AND disabled_at IS NULL)"
+      )
       .bind(userId, at)
   );
   const results = await db.batch(stmts);
   const granted = (results[results.length - 1]?.meta?.changes ?? 0) > 0;
-  if (!granted) throw notFound();
+  if (!granted) {
+    // Lost a race with a concurrent bootstrap. Remove the account this request
+    // just created so no orphan account is left behind; a pre-existing account
+    // is untouched apart from its email-verified marker.
+    if (accountCreated) {
+      await db.batch([
+        db.prepare("DELETE FROM balances WHERE user_id = ?").bind(userId),
+        db.prepare("DELETE FROM users WHERE id = ?").bind(userId),
+      ]);
+    }
+    throw notFound();
+  }
   await db.batch([
     auditStmt(db, { actor: userId, action: "admin.bootstrap", entityType: "user", entityId: userId, after: { role: "superadmin", accountCreated }, ip }, at),
   ]);

@@ -1,7 +1,9 @@
 import { Link, NavLink, Route, Routes, useLocation, useNavigate } from "react-router-dom";
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { Monitor, Moon, Sun, X } from "lucide-react";
 import { useAuth } from "./lib/auth";
 import { useSiteSettings } from "./lib/settings";
+import { useTheme, type ThemePreference } from "./lib/theme";
 import { Markets } from "./pages/Markets";
 import { MarketDetail } from "./pages/MarketDetail";
 import { AuthPage } from "./pages/Auth";
@@ -9,6 +11,8 @@ import { Portfolio } from "./pages/Portfolio";
 import { Account } from "./pages/Account";
 import { Notifications } from "./pages/Notifications";
 import { Admin } from "./pages/Admin";
+import { AdminSetup } from "./pages/AdminSetup";
+import { PublicProfile } from "./pages/PublicProfile";
 import { Legal } from "./pages/Legal";
 import { Payments } from "./pages/Payments";
 import { Maintenance } from "./pages/Maintenance";
@@ -19,11 +23,13 @@ export default function App() {
   const { me, loading } = useAuth();
   const location = useLocation();
   if (settingsLoading || loading) return <div className="min-h-full" />;
-  if (settings?.maintenanceMode && !me?.adminRole) return <Maintenance />;
+  const onSetupPage = location.pathname === "/admin/setup";
+  if (settings?.maintenanceMode && !me?.adminRole && !onSetupPage) return <Maintenance />;
 
   return (
     <div className="min-h-full flex flex-col">
       <TopBar />
+      <AnnouncementBar />
       <main className="flex-1 w-full max-w-app mx-auto px-3 sm:px-4 py-4">
         <Routes location={location}>
           <Route path="/" element={<Markets />} />
@@ -33,10 +39,12 @@ export default function App() {
           <Route path="/verify" element={<AuthPage mode="verify" />} />
           <Route path="/forgot" element={<AuthPage mode="forgot" />} />
           <Route path="/reset" element={<AuthPage mode="reset" />} />
+          <Route path="/users/:publicId" element={<PublicProfile />} />
           <Route path="/portfolio" element={<RequireAuth><Portfolio /></RequireAuth>} />
           <Route path="/notifications" element={<RequireAuth><Notifications /></RequireAuth>} />
           <Route path="/account" element={<RequireAuth><Account /></RequireAuth>} />
           <Route path="/payments" element={<RequireAuth><Payments /></RequireAuth>} />
+          <Route path="/admin/setup" element={<AdminSetup />} />
           <Route path="/admin/*" element={<RequireAdmin><Admin /></RequireAdmin>} />
           <Route path="/terms" element={<Legal kind="terms" />} />
           <Route path="/privacy" element={<Legal kind="privacy" />} />
@@ -51,9 +59,14 @@ export default function App() {
 
 function RequireAuth({ children }: { children: React.ReactNode }) {
   const { me } = useAuth();
+  const { settings } = useSiteSettings();
   const location = useLocation();
   if (!me) return <AuthRedirect to={`/login?next=${encodeURIComponent(location.pathname)}`} />;
-  if (!me.emailVerified) return <AuthRedirect to="/verify" />;
+  // Only bounce unverified users to /verify while the platform setting requires it.
+  // When verification is off, signed-in users keep full access.
+  if (settings?.emailVerificationRequired && !me.emailVerified) {
+    return <AuthRedirect to={`/verify?email=${encodeURIComponent(me.email)}`} />;
+  }
   return <>{children}</>;
 }
 
@@ -61,7 +74,20 @@ function RequireAdmin({ children }: { children: React.ReactNode }) {
   const { me, loading } = useAuth();
   if (loading) return null;
   if (!me) return <AuthRedirect to="/login?next=/admin" />;
-  if (!me.adminRole) return <EmptyState title="Administrator access required" body="Your account does not have an administrator role." />;
+  if (!me.adminRole) {
+    return (
+      <EmptyState
+        title="Administrator access required"
+        body={`Signed in as ${me.email}, which has no administrator role. If you are setting up Oddly for the first time, use the one-time setup page instead.`}
+        action={
+          <div className="flex gap-2">
+            <Link to="/admin/setup" className="btn btn-outline">Admin setup</Link>
+            <Link to="/" className="btn btn-primary">Go to markets</Link>
+          </div>
+        }
+      />
+    );
+  }
   return <>{children}</>;
 }
 
@@ -73,9 +99,54 @@ function AuthRedirect({ to }: { to: string }) {
   return null;
 }
 
+function AnnouncementBar() {
+  const { settings } = useSiteSettings();
+  const [dismissed, setDismissed] = useState(false);
+  const text = settings?.announcement?.trim();
+  if (!text || dismissed) return null;
+  return (
+    <div className="border-b border-border bg-hover">
+      <div className="max-w-app mx-auto px-3 sm:px-4 py-1.5 flex items-center gap-3 text-sm text-ink-2">
+        <p className="flex-1 text-center">{text}</p>
+        <button
+          type="button"
+          aria-label="Dismiss announcement"
+          onClick={() => setDismissed(true)}
+          className="text-ink-3 hover:text-ink shrink-0"
+        >
+          <X className="h-4 w-4" aria-hidden />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+const THEME_CYCLE: ThemePreference[] = ["light", "dark", "system"];
+const THEME_LABELS: Record<ThemePreference, string> = { light: "Light", dark: "Dark", system: "System" };
+
+function ThemeButton() {
+  const { preference, resolved, setPreference } = useTheme();
+  const Icon = preference === "system" ? Monitor : resolved === "light" ? Sun : Moon;
+  const next = THEME_CYCLE[(THEME_CYCLE.indexOf(preference) + 1) % THEME_CYCLE.length];
+  return (
+    <button
+      type="button"
+      className="btn btn-ghost !px-2"
+      aria-label={`Appearance: ${THEME_LABELS[preference]}. Activate for ${THEME_LABELS[next]}.`}
+      title={`Appearance: ${THEME_LABELS[preference]} (click for ${THEME_LABELS[next]})`}
+      onClick={() => setPreference(next)}
+    >
+      <Icon className="h-4 w-4" aria-hidden />
+      <span className="hidden md:inline text-sm">{THEME_LABELS[preference]}</span>
+    </button>
+  );
+}
+
 function TopBar() {
   const { me, wallet, signOut } = useAuth();
+  const { settings } = useSiteSettings();
   const navigate = useNavigate();
+  const siteName = settings?.siteName?.trim() || "Oddly";
   const nav = [
     { to: "/", label: "Markets" },
     ...(me ? [{ to: "/portfolio", label: "Portfolio" }] : []),
@@ -85,8 +156,9 @@ function TopBar() {
   return (
     <header className="border-b border-border bg-bg sticky top-0 z-30">
       <div className="max-w-app mx-auto px-3 sm:px-4 h-12 flex items-center gap-4">
-        <Link to="/" className="font-semibold text-lg text-ink tracking-tight shrink-0" aria-label="Oddly markets">
-          Oddly
+        <Link to="/" className="font-semibold text-lg text-ink tracking-tight shrink-0 inline-flex items-center gap-2" aria-label={`${siteName} markets`}>
+          {settings?.siteLogoUrl ? <img src={settings.siteLogoUrl} alt="" className="h-6 w-6 rounded-xs object-contain" /> : null}
+          {siteName}
         </Link>
         <nav aria-label="Primary" className="flex items-center gap-1 overflow-x-auto no-scrollbar min-w-0">
           {nav.map((n) => (
@@ -103,6 +175,7 @@ function TopBar() {
           ))}
         </nav>
         <div className="ml-auto flex items-center gap-2 shrink-0">
+          <ThemeButton />
           {me ? (
             <>
               <span className="hidden sm:inline text-base text-ink-2 tabular">
@@ -134,15 +207,16 @@ function TopBar() {
 }
 
 function Footer() {
+  const { settings } = useSiteSettings();
+  const siteName = settings?.siteName?.trim() || "Oddly";
   return (
     <footer className="border-t border-border">
       <div className="max-w-app mx-auto px-3 sm:px-4 py-3 flex flex-wrap gap-x-4 gap-y-1 text-xs text-ink-3">
         <Link to="/terms" className="hover:text-ink-2">Terms</Link>
         <Link to="/privacy" className="hover:text-ink-2">Privacy</Link>
         <Link to="/rules" className="hover:text-ink-2">Market rules</Link>
-        <span className="ml-auto">Credits are platform units with no cash value.</span>
+        <span className="ml-auto">{siteName} — Credits are platform units with no cash value.</span>
       </div>
     </footer>
   );
 }
-

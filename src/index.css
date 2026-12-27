@@ -3,6 +3,44 @@
 @tailwind utilities;
 
 @layer base {
+  :root {
+    color-scheme: dark;
+    --color-bg: 0 0 0;
+    --color-surface: 11 11 12;
+    --color-elevated: 20 20 22;
+    --color-hover: 27 28 31;
+    --color-border: 31 33 37;
+    --color-border-strong: 51 54 60;
+    --color-ink: 245 246 248;
+    --color-ink-2: 163 168 176;
+    --color-ink-3: 139 143 152;
+    --color-yes: 45 190 126;
+    --color-yes-bg: 14 42 31;
+    --color-no: 240 96 91;
+    --color-no-bg: 46 23 22;
+    --color-accent: 61 123 246;
+    --color-accent-ink: 255 255 255;
+    --color-warn: 231 163 58;
+  }
+  :root[data-theme="light"] {
+    color-scheme: light;
+    --color-bg: 247 248 250;
+    --color-surface: 255 255 255;
+    --color-elevated: 255 255 255;
+    --color-hover: 238 240 243;
+    --color-border: 220 223 228;
+    --color-border-strong: 150 157 165;
+    --color-ink: 17 19 22;
+    --color-ink-2: 78 84 95;
+    --color-ink-3: 96 103 113;
+    --color-yes: 11 122 74;
+    --color-yes-bg: 227 244 236;
+    --color-no: 198 51 47;
+    --color-no-bg: 251 233 232;
+    --color-accent: 37 99 235;
+    --color-accent-ink: 255 255 255;
+    --color-warn: 166 104 18;
+  }
   html, body, #root { height: 100%; }
   body {
     @apply bg-bg text-ink font-sans text-base antialiased;
@@ -17,9 +55,14 @@
   input:focus, select:focus, textarea:focus {
     @apply outline-none border-accent;
   }
+  input:disabled, select:disabled, textarea:disabled {
+    @apply opacity-50 cursor-not-allowed;
+  }
   table { @apply w-full text-base; }
   th { @apply text-left text-xs font-medium text-ink-3 py-1.5 px-2 border-b border-border; }
   td { @apply py-1.5 px-2 border-b border-border align-middle; }
+  .no-scrollbar::-webkit-scrollbar { display: none; }
+  .no-scrollbar { scrollbar-width: none; }
 }
 
 @layer components {
@@ -27,8 +70,8 @@
     @apply inline-flex items-center justify-center gap-1.5 h-8 px-3 rounded-xs text-base font-medium transition-colors duration-150 disabled:opacity-40 disabled:cursor-not-allowed select-none whitespace-nowrap;
   }
   .btn-primary { @apply bg-accent text-accent-ink hover:brightness-110 active:brightness-95; }
-  .btn-yes { @apply bg-yes text-black hover:brightness-110; }
-  .btn-no { @apply bg-no text-black hover:brightness-110; }
+  .btn-yes { @apply bg-yes text-accent-ink hover:brightness-110; }
+  .btn-no { @apply bg-no text-accent-ink hover:brightness-110; }
   .btn-ghost { @apply bg-transparent text-ink-2 hover:bg-hover hover:text-ink border border-transparent; }
   .btn-outline { @apply bg-transparent text-ink border border-border-strong hover:bg-hover; }
   .btn-danger { @apply bg-transparent text-no border border-no/40 hover:bg-no-bg; }

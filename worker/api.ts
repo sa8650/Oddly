@@ -34,7 +34,16 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (origin && origin !== url.origin && origin !== env.APP_ORIGIN) throw new HttpError(403, "Cross-origin request blocked.", "CSRF");
   }
 
-  if (path === "/api/health") return json({ ok: true, time: Date.now() });
+  if (path === "/api/health") {
+    let dbOk = false;
+    try {
+      await env.DB.prepare("SELECT 1 FROM platform_settings LIMIT 1").run();
+      dbOk = true;
+    } catch {
+      dbOk = false;
+    }
+    return json({ ok: dbOk, db: dbOk, time: Date.now() }, dbOk ? 200 : 503);
+  }
   if (path === "/api/settings/public" && method === "GET") {
     const s = await getSettings(env.DB);
     return json({
@@ -49,8 +58,15 @@ async function route(request: Request, env: Env): Promise<Response> {
         signupRewardCredits: s.signup_reward_credits,
         commentsEnabled: b(s, "comments_enabled"),
         paymentOperationsEnabled: env.PAYMENT_OPERATIONS_ENABLED === "true",
+        defaultTheme: s.default_theme ?? "system",
+        brandAccentColor: s.brand_accent_color ?? "#3D7BF6",
+        siteLogoUrl: s.site_logo_url ?? "",
+        announcement: s.site_announcement ?? "",
       },
     });
+  }
+  if (path === "/api/setup/status" && method === "GET") {
+    return admin.setupStatus(env);
   }
   if (path === "/api/setup/bootstrap-admin" && method === "POST") {
     return admin.bootstrapSuperadmin(env, request, await readJson(request), ip);
@@ -126,10 +142,10 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (sub === "trades" && method === "GET") return trading.listMarketTrades(env, marketId);
     if (sub === "history" && method === "GET") return markets.marketHistory(env, marketId, url);
     if (sub === "quote" && method === "GET") return trading.quoteOrder(env, marketId, url);
-    if (sub === "orders" && method === "POST") return trading.placeOrder(env, requireUser(user), marketId, await readJson(request));
+    if (sub === "orders" && method === "POST") return trading.placeOrder(env, await requireUserE(env, user), marketId, await readJson(request));
     if (sub === "comments" && method === "GET") return social.listComments(env, marketId, url, user, ctx);
-    if (sub === "comments" && method === "POST") return social.createComment(env, requireUser(user), marketId, await readJson(request));
-    if (sub === "dispute" && method === "POST") return social.openDispute(env, requireUser(user), marketId, await readJson(request));
+    if (sub === "comments" && method === "POST") return social.createComment(env, await requireUserE(env, user), marketId, await readJson(request));
+    if (sub === "dispute" && method === "POST") return social.openDispute(env, await requireUserE(env, user), marketId, await readJson(request));
   }
   const marketAdmin = path.match(/^\/api\/admin\/markets\/([^/]+)\/(transition|compliance|resolve|settle|trades)$/);
   if (marketAdmin) {
@@ -143,7 +159,7 @@ async function route(request: Request, env: Env): Promise<Response> {
     if (sub === "trades" && method === "GET") return markets.adminMarketTrades(env, a, marketId);
   }
   const orderCancel = path.match(/^\/api\/orders\/([^/]+)\/cancel$/);
-  if (orderCancel && method === "POST") return trading.cancelOrder(env, requireUser(user), orderCancel[1]);
+  if (orderCancel && method === "POST") return trading.cancelOrder(env, await requireUserE(env, user), orderCancel[1]);
 
   const marketBySlug = path.match(/^\/api\/markets\/([^/]+)$/);
   if (marketBySlug && method === "GET") return markets.getMarket(env, marketBySlug[1], user, ctx);
@@ -152,22 +168,22 @@ async function route(request: Request, env: Env): Promise<Response> {
   }
 
   // ---------- Personal data ----------
-  if (path === "/api/me/orders" && method === "GET") return trading.listMyOrders(env, requireUser(user), url);
-  if (path === "/api/me/positions" && method === "GET") return trading.listMyPositions(env, requireUser(user), url);
-  if (path === "/api/me/trades" && method === "GET") return trading.listMyTrades(env, requireUser(user));
-  if (path === "/api/me/wallet" && method === "GET") return wallet.myWallet(env, requireUser(user));
-  if (path === "/api/me/ledger" && method === "GET") return wallet.ledgerHistory(env, requireUser(user).id, url);
-  if (path === "/api/me/transfers" && method === "GET") return wallet.myTransfers(env, requireUser(user));
-  if (path === "/api/me/transfers" && method === "POST") return wallet.createTransfer(env, requireUser(user), await readJson(request));
+  if (path === "/api/me/orders" && method === "GET") return trading.listMyOrders(env, await requireUserE(env, user), url);
+  if (path === "/api/me/positions" && method === "GET") return trading.listMyPositions(env, await requireUserE(env, user), url);
+  if (path === "/api/me/trades" && method === "GET") return trading.listMyTrades(env, await requireUserE(env, user));
+  if (path === "/api/me/wallet" && method === "GET") return wallet.myWallet(env, await requireUserE(env, user));
+  if (path === "/api/me/ledger" && method === "GET") return wallet.ledgerHistory(env, (await requireUserE(env, user)).id, url);
+  if (path === "/api/me/transfers" && method === "GET") return wallet.myTransfers(env, await requireUserE(env, user));
+  if (path === "/api/me/transfers" && method === "POST") return wallet.createTransfer(env, await requireUserE(env, user), await readJson(request));
   if (path === "/api/transfers/lookup" && method === "GET") return wallet.transferLookup(env, url);
-  if (path === "/api/notifications" && method === "GET") return social.listNotifications(env, requireUser(user), url);
-  if (path === "/api/notifications/read" && method === "POST") return social.markNotificationsRead(env, requireUser(user), await readJson(request));
+  if (path === "/api/notifications" && method === "GET") return social.listNotifications(env, await requireUserE(env, user), url);
+  if (path === "/api/notifications/read" && method === "POST") return social.markNotificationsRead(env, await requireUserE(env, user), await readJson(request));
   if (path === "/api/announcements" && method === "GET") return social.listAnnouncements(env);
 
   const commentMatch = path.match(/^\/api\/comments\/([^/]+)(\/like|\/report)?$/);
   if (commentMatch) {
     const [, id, sub] = commentMatch;
-    const me = requireUser(user);
+    const me = await requireUserE(env, user);
     if (!sub && method === "PATCH") return social.editComment(env, me, id, await readJson(request));
     if (!sub && method === "DELETE") return social.deleteOwnComment(env, me, id);
     if (sub === "/like" && method === "POST") return social.toggleLike(env, me, id);
@@ -181,10 +197,10 @@ async function route(request: Request, env: Env): Promise<Response> {
 
   // ---------- Payments (developer-gated) ----------
   if (path === "/api/payments/status" && method === "GET") return payments.paymentStatus(env);
-  if (path === "/api/payments/funding" && method === "POST") return payments.createFunding(env, requireUser(user), await readJson(request));
-  if (path === "/api/payments/funding" && method === "GET") return payments.listMyFunding(env, requireUser(user));
-  if (path === "/api/payments/withdrawals" && method === "POST") return payments.createWithdrawal(env, requireUser(user), await readJson(request));
-  if (path === "/api/payments/withdrawals" && method === "GET") return payments.listMyWithdrawals(env, requireUser(user));
+  if (path === "/api/payments/funding" && method === "POST") return payments.createFunding(env, await requireUserE(env, user), await readJson(request));
+  if (path === "/api/payments/funding" && method === "GET") return payments.listMyFunding(env, await requireUserE(env, user));
+  if (path === "/api/payments/withdrawals" && method === "POST") return payments.createWithdrawal(env, await requireUserE(env, user), await readJson(request));
+  if (path === "/api/payments/withdrawals" && method === "GET") return payments.listMyWithdrawals(env, await requireUserE(env, user));
 
   // ---------- Administration ----------
   if (path.startsWith("/api/admin")) return routeAdmin(request, env, url, path, method, user, ctx, ip);
@@ -263,8 +279,8 @@ function requireSession(user: SessionUser | null): SessionUser {
   return user;
 }
 
-function requireUser(user: SessionUser | null): SessionUser {
-  return auth.requireUser(user);
+async function requireUserE(env: Env, user: SessionUser | null): Promise<SessionUser> {
+  return auth.requireUser(env, user);
 }
 
 function requireAdmin(ctx: AdminContext | null): AdminContext {

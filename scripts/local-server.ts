@@ -60,6 +60,10 @@ const server = http.createServer(async (req, res) => {
   try {
     const url = new URL(req.url ?? "/", `http://localhost:${PORT}`);
     if (url.pathname.startsWith("/api/")) {
+      // Behind a preview proxy the browser Origin differs from the harness URL;
+      // treat the incoming Origin as this harness's own origin (harness only).
+      const origin = req.headers.origin;
+      if (origin) env.APP_ORIGIN = origin;
       const response = await handleApi(await toRequest(req), env);
       res.statusCode = response.status;
       response.headers.forEach((v, k) => {

@@ -6,6 +6,7 @@ import { paymentsEnabled } from "./payments";
 
 const LIMITS: Record<string, { max: number; visibility: "public" | "private"; mimes: string[] }> = {
   avatar: { max: 2 * 1024 * 1024, visibility: "public", mimes: ["image/png", "image/jpeg", "image/webp"] },
+  site_logo: { max: 2 * 1024 * 1024, visibility: "public", mimes: ["image/png", "image/jpeg", "image/webp"] },
   market_image: { max: 4 * 1024 * 1024, visibility: "public", mimes: ["image/png", "image/jpeg", "image/webp"] },
   market_banner: { max: 6 * 1024 * 1024, visibility: "public", mimes: ["image/png", "image/jpeg", "image/webp"] },
   comment_attachment: { max: 3 * 1024 * 1024, visibility: "public", mimes: ["image/png", "image/jpeg", "image/gif", "image/webp"] },
@@ -32,6 +33,7 @@ export async function uploadMedia(req: Request, env: Env, user: SessionUser, adm
   const rule = LIMITS[kind];
   if (!rule) throw new HttpError(400, "Unknown upload type.", "VALIDATION");
   if (kind === "market_image" || kind === "market_banner") requirePermission(admin, "markets.manage");
+  if (kind === "site_logo") requirePermission(admin, "settings.edit");
   if (kind === "payment_evidence" && !paymentsEnabled(env)) throw new HttpError(423, "Payment evidence uploads are not available.", "PAYMENTS_LOCKED");
   const file = form.get("file") as File | null;
   if (!file || typeof file.arrayBuffer !== "function") throw new HttpError(400, "Choose a file to upload.", "VALIDATION");

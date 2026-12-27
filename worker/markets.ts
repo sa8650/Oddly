@@ -173,6 +173,14 @@ export async function createMarket(env: Env, admin: AdminContext, actor: Session
     throw new HttpError(403, "This category requires a superadmin to publish.", "CATEGORY_RESTRICTED");
   }
   const settings = await getSettings(db);
+  const imageMediaId =
+    body.imageMediaId === undefined || body.imageMediaId === null || body.imageMediaId === ""
+      ? null
+      : await mediaFor(db, String(body.imageMediaId), "market_image");
+  const bannerMediaId =
+    body.bannerMediaId === undefined || body.bannerMediaId === null || body.bannerMediaId === ""
+      ? null
+      : await mediaFor(db, String(body.bannerMediaId), "market_banner");
   const id = uid();
   const slug = `${slugify(question)}-${randomToken(4).toLowerCase().replace(/[^a-z0-9]/g, "").slice(0, 6)}`;
   const at = now();
@@ -182,10 +190,10 @@ export async function createMarket(env: Env, admin: AdminContext, actor: Session
     db
       .prepare(
         `INSERT INTO markets (id, slug, question, description, category_id, status, resolution_criteria, resolution_source,
-          closes_at, requires_compliance, created_by, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          closes_at, requires_compliance, created_by, created_at, updated_at, image_media_id, banner_media_id)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
-      .bind(id, slug, question, description, cat.id, status, criteria, source, closesAt, cat.requires_compliance, actor.id, at, at),
+      .bind(id, slug, question, description, cat.id, status, criteria, source, closesAt, cat.requires_compliance, actor.id, at, at, imageMediaId, bannerMediaId),
     auditStmt(db, { actor: actor.id, action: "market.create", entityType: "market", entityId: id, after: { question, status, category: cat.slug }, ip }, at),
   ];
   if (b(settings, "market_approval_required") === false && submit) {

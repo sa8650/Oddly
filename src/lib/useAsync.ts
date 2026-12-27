@@ -14,7 +14,7 @@ export function useAsync<T>(fn: () => Promise<T>, deps: unknown[]) {
       const d = await fn();
       if (id === seq.current) setData(d);
     } catch (e) {
-      if (id === seq.current) setError(e instanceof Error ? e.message : "Something went wrong.");
+      if (id === seq.current) setError(e instanceof Error ? e.message : "Could not load this data. Check your connection and try again.");
     } finally {
       if (id === seq.current) setLoading(false);
     }

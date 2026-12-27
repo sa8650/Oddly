@@ -32,31 +32,34 @@ Apply in order with `npx wrangler d1 migrations apply <DATABASE_NAME> --remote`,
 - Migrations are forward-only. Never reset production and never edit an applied migration.
 - `0001_init.sql` creates the schema. `0002_seed_defaults.sql` inserts categories, system users, and platform settings only.
 - `0003_integration_credentials.sql` adds the encrypted credential table. It creates a new table and changes no existing data.
+- `0004_appearance_branding.sql` seeds appearance/branding platform settings (`default_theme`, `brand_accent_color`, `site_logo_url`, `site_announcement`). It inserts settings rows only and changes no existing data.
 
 Before applying to production, apply to a copy of the database if one is available, and confirm the migration list with `npx wrangler d1 migrations list <DATABASE_NAME> --remote`.
 
 ## First run
-1. Deploy, apply migrations, and set `SESSION_SECRET`, `PAYMENT_ENCRYPTION_KEY`, `PAYMENT_OPERATIONS_ENABLED=false`, and `ADMIN_BOOTSTRAP_SECRET`.
-2. Create the first superadmin once, from a trusted terminal. The request must include the secret in the `x-admin-bootstrap-secret` header and the CSRF header `x-oddly-request: 1`:
+1. Deploy, apply migrations (including `0004_appearance_branding.sql`), and set `SESSION_SECRET`, `PAYMENT_ENCRYPTION_KEY`, `PAYMENT_OPERATIONS_ENABLED=false`, and `ADMIN_BOOTSTRAP_SECRET` (Production and Preview).
+2. Open `https://<your-site>/admin/setup` — the dedicated first-time administrator setup page.
+   - The page asks for the administrator email, a strong password (14+ characters with upper and lower case, a number, and a symbol), the password again, and the `ADMIN_BOOTSTRAP_SECRET`. The secret is validated on the server and is never echoed, logged, or stored.
+   - Setup state comes from `GET /api/setup/status` (`needsSetup`), which is true only while no active superadmin exists in D1. If the secret is not configured, the page says so and no form is shown.
+   - The same endpoint also works from a trusted terminal with the secret in the `x-admin-bootstrap-secret` header (the body field `bootstrapSecret` is the page equivalent):
 
    ```
    curl -sS -X POST https://<your-site>/api/setup/bootstrap-admin \
      -H "content-type: application/json" \
      -H "x-oddly-request: 1" \
      -H "x-admin-bootstrap-secret: $ADMIN_BOOTSTRAP_SECRET" \
-     -d '{"email":"admin@example.com","password":"<at least 14 characters, with upper and lower case, a number and a symbol>"}'
+     -d '{"email":"admin@example.com","password":"<strong password>"}'
    ```
 
-   - Success returns `201`. The route then returns `404` for every request, so it cannot create a second superadmin.
-   - If the email already belongs to an account, that account's password is kept unchanged. Its email is marked verified and it becomes the superadmin. The `password` field is only used when the account is new.
+   - Success returns `201`. From then on `/admin/setup` shows "setup complete", and the API returns `404` for every bootstrap attempt, so it cannot create or replace a second superadmin. Concurrent attempts cannot create two superadmins; the losing request removes the account it just created.
+   - If the email already belongs to an account, that account's password is kept unchanged, its email is marked verified, and it becomes the superadmin. The `password` field is only used when the account is new.
    - Wrong secret returns `401`. Requests are rate limited to 5 per hour per client IP.
    - Do not put the secret in shell history or chat. Use an environment variable on a trusted machine.
 3. Remove `ADMIN_BOOTSTRAP_SECRET` from Pages Settings (Production and Preview) and redeploy or let the next deployment pick it up.
-4. Sign in as the superadmin. Go to Admin Console > Settings > Email configuration:
-   - Save the Resend API key (starts with `re_`).
-   - Set the sender address, for example `Oddly <noreply@yourdomain.com>`. The domain must be verified in Resend.
-   - Click Send test email. It goes to the signed-in administrator's address and shows the provider's answer.
-5. Until a key and sender are saved, signup verification, resend verification, and password reset fail with a clear "Email is not configured" message. Nothing reports a success it did not get.
+4. Sign in as the superadmin at `/login` (Admin nav appears in the header; `/admin` opens the dashboard). Go to Admin Console > Settings:
+   - Email verification: turn ON if new accounts must verify by emailed code before signing in, or OFF to let them sign in immediately (signup then never depends on Resend). The setting is stored in D1 and enforced by the server.
+   - Email configuration: save the Resend API key (starts with `re_`), set the sender address (for example `Oddly <noreply@yourdomain.com>`; the domain must be verified in Resend), and click Send test email. Until a key and sender are saved, verification/password-reset emails fail with a clear "Email is not configured" message and a would-be registration is rolled back rather than stranded. Nothing reports a success it did not get.
+   - Appearance and branding: site name, logo, accent color, default theme (light/dark/system), and an optional announcement banner.
 
 ## Email configuration API (admin only)
 All routes require a signed-in administrator with `settings.view` (read) or `settings.edit` (write), and the CSRF header.

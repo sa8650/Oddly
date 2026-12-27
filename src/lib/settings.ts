@@ -11,6 +11,10 @@ export interface PublicSettings {
   signupRewardCredits: number;
   commentsEnabled: boolean;
   paymentOperationsEnabled: boolean;
+  defaultTheme: "light" | "dark" | "system";
+  brandAccentColor: string;
+  siteLogoUrl: string;
+  announcement: string;
 }
 
 let cached: { settings: PublicSettings | null } | null = null;

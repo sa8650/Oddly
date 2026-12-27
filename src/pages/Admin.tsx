@@ -128,14 +128,31 @@ function AdminMarkets() {
 }
 
 function CreateMarket({ categories, onDone }: { categories: any[]; onDone: () => void }) {
-  const [f, setF] = useState({ question: "", description: "", resolutionCriteria: "", resolutionSource: "", closesAt: "", categorySlug: "", submit: false });
+  const [f, setF] = useState({ question: "", description: "", resolutionCriteria: "", resolutionSource: "", closesAt: "", categorySlug: "", submit: false, imageMediaId: "", bannerMediaId: "" });
   const [err, setErr] = useState<unknown>(null);
   const [busy, setBusy] = useState(false);
+  const [uploading, setUploading] = useState<string | null>(null);
+  const upload = async (kind: "market_image" | "market_banner", file: File | null) => {
+    if (!file) return;
+    setUploading(kind);
+    setErr(null);
+    try {
+      const fd = new FormData();
+      fd.set("kind", kind);
+      fd.set("file", file);
+      const r = await api<{ media: { id: string; url: string } }>("/api/media", { method: "POST", body: fd });
+      setF((prev) => ({ ...prev, [kind === "market_image" ? "imageMediaId" : "bannerMediaId"]: r.media.id }));
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setUploading(null);
+    }
+  };
   const save = async () => {
     setBusy(true);
     setErr(null);
     try {
-      await api("/api/admin/markets", { body: { ...f, closesAt: new Date(f.closesAt).getTime() } });
+      await api("/api/admin/markets", { body: { ...f, imageMediaId: f.imageMediaId || undefined, bannerMediaId: f.bannerMediaId || undefined, closesAt: new Date(f.closesAt).getTime() } });
       onDone();
     } catch (e) {
       setErr(e);
@@ -160,6 +177,12 @@ function CreateMarket({ categories, onDone }: { categories: any[]; onDone: () =>
         <Field label="Resolution source"><input value={f.resolutionSource} onChange={(e) => set("resolutionSource", e.target.value)} maxLength={1000} /></Field>
         <div className="md:col-span-2"><Field label="Description"><textarea rows={2} className="!h-auto py-2" value={f.description} onChange={(e) => set("description", e.target.value)} /></Field></div>
         <div className="md:col-span-2"><Field label="Resolution criteria"><textarea rows={3} className="!h-auto py-2" value={f.resolutionCriteria} onChange={(e) => set("resolutionCriteria", e.target.value)} /></Field></div>
+        <Field label={`Market image${f.imageMediaId ? " (uploaded)" : ""}`} hint={uploading === "market_image" ? "Uploading…" : "PNG, JPEG, or WebP, up to 4 MB. Shown on market cards and detail."}>
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading !== null} onChange={(e) => void upload("market_image", e.target.files?.[0] ?? null)} className="!h-auto py-1.5" />
+        </Field>
+        <Field label={`Market banner${f.bannerMediaId ? " (uploaded)" : ""}`} hint={uploading === "market_banner" ? "Uploading…" : "PNG, JPEG, or WebP, up to 6 MB."}>
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={uploading !== null} onChange={(e) => void upload("market_banner", e.target.files?.[0] ?? null)} className="!h-auto py-1.5" />
+        </Field>
       </div>
       <div className="flex gap-2 mt-3 items-center">
         <Button variant="outline" loading={busy} disabled={!f.question || !f.closesAt || !f.categorySlug || !f.resolutionCriteria || !f.resolutionSource} onClick={save}>Save draft</Button>
@@ -611,7 +634,7 @@ function AdminSettings() {
         {err ? <ActionError e={err} /> : null}
         {ok && <Notice tone="success">{ok}</Notice>}
         <div className="grid md:grid-cols-2 gap-3">
-          {Object.entries(rules).map(([k, r]: [string, any]) => (
+          {Object.entries(rules).filter(([k]) => !DEDICATED_SETTING_KEYS.includes(k)).map(([k, r]: [string, any]) => (
             <div key={k} className="flex flex-col gap-1">
               {r.type === "bool" ? (
                 <label className="flex items-center gap-2 text-base cursor-pointer">
@@ -633,8 +656,220 @@ function AdminSettings() {
         </div>
       </div>
     </Panel>
+    <EmailVerificationPanel required={val("email_verification_required") === true} onSaved={reload} />
+    <AppearanceBrandingPanel settings={data.settings} onSaved={reload} />
+    <AnnouncementsPanel />
     <EmailConfigPanel />
     </div>
+  );
+}
+
+const DEDICATED_SETTING_KEYS = [
+  "email_verification_required",
+  "site_name",
+  "default_theme",
+  "brand_accent_color",
+  "site_logo_url",
+  "site_announcement",
+];
+
+function EmailVerificationPanel({ required, onSaved }: { required: boolean; onSaved: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const save = async (value: boolean) => {
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      await api("/api/admin/settings", { method: "PATCH", body: { email_verification_required: value } });
+      setOk(value ? "Email verification is ON. New registrations must verify by email code before signing in." : "Email verification is OFF. New registrations can sign in immediately, without a code.");
+      onSaved();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="Email verification" action={<span className={required ? "text-sm text-yes" : "text-sm text-warn"}>{required ? "Required (ON)" : "Not required (OFF)"}</span>}>
+      <div className="flex flex-col gap-3 max-w-xl">
+        <p className="text-base text-ink-2">
+          When <span className="text-ink">ON</span>, new accounts must enter the six-digit code emailed to them before they can sign in, and Resend must be configured
+          below. When <span className="text-ink">OFF</span>, new accounts can sign in immediately and signup never depends on the email provider. Existing unverified
+          accounts are handled by the same rule — turning verification off lets them sign in; turning it back on requires verification again. Changes are stored in
+          the database, enforced by the server, and written to the audit log.
+        </p>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button variant={required ? "outline" : "primary"} size="sm" loading={busy} disabled={busy || required} onClick={() => save(true)}>
+            Require email verification
+          </Button>
+          <Button variant={!required ? "outline" : "primary"} size="sm" loading={busy} disabled={busy || !required} onClick={() => save(false)}>
+            Turn email verification off
+          </Button>
+        </div>
+        {err ? <ActionError e={err} /> : null}
+        {ok && <Notice tone="success">{ok}</Notice>}
+      </div>
+    </Panel>
+  );
+}
+
+function AppearanceBrandingPanel({ settings, onSaved }: { settings: Record<string, any>; onSaved: () => void }) {
+  const [siteName, setSiteName] = useState<string | null>(null);
+  const [defaultTheme, setDefaultTheme] = useState<string | null>(null);
+  const [accent, setAccent] = useState<string | null>(null);
+  const [logoUrl, setLogoUrl] = useState<string | null>(null);
+  const [announcement, setAnnouncement] = useState<string | null>(null);
+  const [busy, setBusy] = useState<string | null>(null);
+  const [err, setErr] = useState<unknown>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const save = async (kind: string, body: Record<string, unknown>) => {
+    setBusy(kind);
+    setErr(null);
+    setOk(null);
+    try {
+      await api("/api/admin/settings", { method: "PATCH", body });
+      setOk("Branding saved. It applies to all visitors immediately.");
+      onSaved();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const uploadLogo = async (file: File | null) => {
+    if (!file) return;
+    setBusy("logo-upload");
+    setErr(null);
+    setOk(null);
+    try {
+      const fd = new FormData();
+      fd.set("kind", "site_logo");
+      fd.set("file", file);
+      const r = await api<{ media: { url: string } }>("/api/media", { method: "POST", body: fd });
+      setLogoUrl(r.media.url);
+      setOk("Logo uploaded. Click Save branding to publish it.");
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(null);
+    }
+  };
+  const accentValue = accent ?? settings.brand_accent_color ?? "#3D7BF6";
+  return (
+    <Panel title="Appearance and branding">
+      <div className="flex flex-col gap-3 max-w-xl">
+        <p className="text-base text-ink-2">
+          Site name, logo, accent color, default theme, and announcement banner. Each visitor keeps their own light/dark/system choice on top of the site default;
+          the accent color applies platform-wide.
+        </p>
+        <div className="grid sm:grid-cols-2 gap-3">
+          <Field label="Site name">
+            <input value={siteName ?? settings.site_name ?? ""} maxLength={60} onChange={(e) => setSiteName(e.target.value)} />
+          </Field>
+          <Field label="Default theme">
+            <select value={defaultTheme ?? settings.default_theme ?? "system"} onChange={(e) => setDefaultTheme(e.target.value)}>
+              <option value="system">System default</option>
+              <option value="light">Light</option>
+              <option value="dark">Dark</option>
+            </select>
+          </Field>
+          <Field label="Brand accent color" hint={accentValue}>
+            <div className="flex gap-2 items-center">
+              <input
+                type="color"
+                value={/^#[0-9a-fA-F]{6}$/.test(accentValue) ? accentValue : "#3D7BF6"}
+                onChange={(e) => setAccent(e.target.value)}
+                className="!h-8 w-12 !px-1"
+                aria-label="Brand accent color picker"
+              />
+              <input value={accentValue} maxLength={7} onChange={(e) => setAccent(e.target.value)} className="tabular flex-1" aria-label="Brand accent color hex value" />
+            </div>
+          </Field>
+          <Field label="Logo URL" hint="An https URL, or upload a logo below. Leave empty to use the site name only.">
+            <input value={logoUrl ?? settings.site_logo_url ?? ""} maxLength={500} onChange={(e) => setLogoUrl(e.target.value)} placeholder="https://… or /api/media/…" />
+          </Field>
+        </div>
+        <Field label="Upload logo (PNG, JPEG, or WebP, up to 2 MB)">
+          <input type="file" accept="image/png,image/jpeg,image/webp" disabled={busy !== null} onChange={(e) => void uploadLogo(e.target.files?.[0] ?? null)} className="!h-auto py-1.5" />
+        </Field>
+        <Field label="Site announcement banner" hint="Shown under the header to every visitor. Leave empty to hide it.">
+          <input value={announcement ?? settings.site_announcement ?? ""} maxLength={300} onChange={(e) => setAnnouncement(e.target.value)} placeholder="Scheduled maintenance Sunday 02:00 UTC" />
+        </Field>
+        {err ? <ActionError e={err} /> : null}
+        {ok && <Notice tone="success">{ok}</Notice>}
+        <div>
+          <Button
+            variant="primary"
+            size="sm"
+            loading={busy === "save"}
+            disabled={busy !== null}
+            onClick={() =>
+              save("save", {
+                site_name: (siteName ?? settings.site_name ?? "Oddly").trim() || "Oddly",
+                default_theme: defaultTheme ?? settings.default_theme ?? "system",
+                brand_accent_color: accentValue,
+                site_logo_url: (logoUrl ?? settings.site_logo_url ?? "").trim(),
+                site_announcement: (announcement ?? settings.site_announcement ?? "").trim(),
+              })
+            }
+          >
+            Save branding
+          </Button>
+        </div>
+      </div>
+    </Panel>
+  );
+}
+
+function AnnouncementsPanel() {
+  const list = useAsync(() => api<{ announcements: any[] }>("/api/announcements", { method: "GET" }), []);
+  const [title, setTitle] = useState("");
+  const [body, setBody] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<unknown>(null);
+  const [ok, setOk] = useState<string | null>(null);
+  const publish = async () => {
+    setBusy(true);
+    setErr(null);
+    setOk(null);
+    try {
+      await api("/api/admin/announcements", { body: { title: title.trim(), body: body.trim() } });
+      setTitle("");
+      setBody("");
+      setOk("Announcement published to all active accounts.");
+      list.reload();
+    } catch (e) {
+      setErr(e);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Panel title="Announcements">
+      <div className="flex flex-col gap-3 max-w-xl">
+        <p className="text-base text-ink-2">Publishing creates an in-app announcement and notifies every active account. This is separate from the settings banner above.</p>
+        <Field label="Title"><input value={title} maxLength={140} onChange={(e) => setTitle(e.target.value)} /></Field>
+        <Field label="Body"><textarea rows={3} className="!h-auto py-2" value={body} maxLength={5000} onChange={(e) => setBody(e.target.value)} /></Field>
+        {err ? <ActionError e={err} /> : null}
+        {ok && <Notice tone="success">{ok}</Notice>}
+        <div>
+          <Button variant="outline" size="sm" loading={busy} disabled={busy || title.trim().length < 3 || !body.trim()} onClick={publish}>
+            Publish announcement
+          </Button>
+        </div>
+        {(list.data?.announcements.length ?? 0) > 0 && (
+          <div className="border-t border-border pt-2 flex flex-col gap-1">
+            {list.data!.announcements.slice(0, 5).map((a) => (
+              <div key={a.id} className="text-sm text-ink-2">
+                <span className="text-ink">{a.title}</span> · {dateTime(a.published_at)}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </Panel>
   );
 }
 
