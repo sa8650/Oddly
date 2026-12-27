@@ -3,8 +3,10 @@ import { Link, useNavigate, useSearchParams } from "react-router-dom";
 import { api, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { Button, Field, Notice } from "../lib/ui";
+import { safeNext } from "../lib/nav";
 
 type Mode = "login" | "register" | "verify" | "forgot" | "reset";
+
 
 export function AuthPage({ mode }: { mode: Mode }) {
   const [params] = useSearchParams();
@@ -17,7 +19,7 @@ export function AuthPage({ mode }: { mode: Mode }) {
   const [err, setErr] = useState<string | null>(null);
   const [info, setInfo] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
-  const next = params.get("next") && params.get("next")!.startsWith("/") ? params.get("next")! : "/";
+  const next = safeNext(params.get("next"));
 
   const run = async (fn: () => Promise<void>) => {
     setBusy(true);

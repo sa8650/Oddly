@@ -569,10 +569,10 @@ function AdminPayments() {
   return (
     <div className="flex flex-col gap-3">
       <Notice>
-        Funding and withdrawals are {data?.paymentOperationsEnabled ? "enabled" : "locked"}. The PAYMENT_OPERATIONS_ENABLED switch is a Cloudflare Pages secret and cannot be changed from this console.
+        Funding and withdrawals are {data?.enabled ? "enabled" : "locked"}. The PAYMENT_OPERATIONS_ENABLED switch is a Cloudflare Pages secret and cannot be changed from this console.
       </Notice>
       {error && <Notice tone="error">{error}</Notice>}
-      {!data?.paymentOperationsEnabled && <EmptyState title="Payment review is locked" body="Funding requests, withdrawals, and payout details are unavailable until the platform enables payment operations." />}
+      {!data?.enabled && <EmptyState title="Payment review is locked" body="Funding requests, withdrawals, and payout details are unavailable until the platform enables payment operations." />}
     </div>
   );
 }
