@@ -8,7 +8,7 @@
     "build": "npm run typecheck && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit -p tsconfig.json && tsc --noEmit -p tsconfig.worker.json && tsc --noEmit -p tsconfig.test.json",
-    "pages:dev": "wrangler pages dev dist --binding DB=./.wrangler/state/d1 --binding R2=oddly --local",
+    "pages:dev": "wrangler pages dev dist --d1 DB --r2 R2 --compatibility-date=2024-09-23 --compatibility-flags=nodejs_compat --persist-to .wrangler/state",
     "test:engine": "tsx worker/engine/__tests__/engine.test.ts",
     "test:integration": "tsx worker/__tests__/integration.test.ts",
     "test": "npm run test:engine && npm run test:integration"
