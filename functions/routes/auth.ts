@@ -124,7 +124,6 @@ post("/auth/register", async (ctx: Ctx) => {
   let signupAmount = 1000;
   const dbAmt = await getSetting(ctx.env.DB, "default_signup_credits");
   if (dbAmt) signupAmount = intEnv(dbAmt, 1000);
-  if (ctx.env.DEFAULT_SIGNUP_CREDITS) signupAmount = intEnv(ctx.env.DEFAULT_SIGNUP_CREDITS, signupAmount);
   const credits = signupEnabled ? Math.max(0, signupAmount) : 0;
 
   const stmts: any[] = [];

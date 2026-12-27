@@ -2,7 +2,7 @@
  * Oddly backend — user-to-user virtual credit transfers.
  *
  * ⚠️  DISABLED BY DEFAULT: transfers are gated behind an explicit legal
- * approval (platform_settings transfers_enabled + env TRANSFERS_ENABLED).
+ * approval (platform_settings transfers_enabled).
  * No transfer should ever create credits: debits come from the sender's
  * balance and credits land on the recipient's. The fee (if any) is burned.
  *
@@ -10,7 +10,7 @@
  *         GET /admin/transfers
  */
 
-import { Ctx, now, uuid, getRow, allRows, run, intEnv, paginate, pageEnvelope, clampInt } from "../_lib/core.ts";
+import { Ctx, now, uuid, getRow, allRows, run, paginate, pageEnvelope, clampInt } from "../_lib/core.ts";
 import { ApiError, ok, readJson, str, num, cleanText } from "../_lib/http.ts";
 import { requireUser } from "../_lib/auth.ts";
 import { getSetting, getSettingNumber } from "../_lib/settings.ts";
@@ -21,10 +21,7 @@ const DEFAULT_MAX = 5000;
 
 async function transfersEnabled(env: any): Promise<boolean> {
   const setting = await getSetting(env.DB, "transfers_enabled");
-  if (setting !== null) return setting === "true" || setting === "1";
-  const envVal = env.TRANSFERS_ENABLED;
-  if (envVal !== undefined) return envVal === "true" || envVal === "1" || envVal === "yes";
-  return false;
+  return setting === "true" || setting === "1";
 }
 
 async function feeBps(env: any): Promise<number> {
