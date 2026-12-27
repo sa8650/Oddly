@@ -9,3 +9,5 @@ dist/
 !.env.example
 .deps.json
 tsconfig.tsbuildinfo
+wrangler.local.toml
+wrangler.production.toml

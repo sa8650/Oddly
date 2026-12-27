@@ -1,0 +1,20 @@
+# Local development and tests ONLY — this file is gitignored. Copy it to
+# wrangler.local.toml (gitignored) and keep the filenames/values local:
+#
+#   cp wrangler.local.toml.example wrangler.local.toml
+#
+# Production bindings live in Cloudflare Pages → Project → Settings →
+# Functions/Bindings (bindings: DB, R2), NOT in this file and NOT in
+# wrangler.toml (the committed, 7-line config).
+#
+# These placeholders must match the local ids passed to `wrangler pages dev`
+# in package.json (--d1 DB=local-DB --r2 R2=local-r2).
+
+[[d1_databases]]
+binding = "DB"
+database_name = "local-DB"
+database_id = "local-DB"
+
+[[r2_buckets]]
+binding = "R2"
+bucket_name = "local-r2"

@@ -4,7 +4,7 @@
  * registered handlers are dispatched with an authenticated Ctx.
  */
 
-import { Env, Ctx, boolEnv } from "../_lib/core.ts";
+import { Env, Ctx } from "../_lib/core.ts";
 import { dispatch } from "../_lib/router.ts";
 import { getSessionUser } from "../_lib/auth.ts";
 import { ApiError, fail, json, getIp } from "../_lib/http.ts";
@@ -51,8 +51,7 @@ async function handle(context: { request: Request; env: Env; params: Record<stri
 
   try {
     // Maintenance mode blocks everyone except admins.
-    const maintenance = boolEnv(env.MAINTENANCE_MODE, false)
-      || (await getSettingFlag(env.DB, "maintenance_mode", false).catch(() => false));
+    const maintenance = await getSettingFlag(env.DB, "maintenance_mode", false).catch(() => false);
     const isAdmin = !!user && ADMIN_ROLES.has(user.role || "");
     if (maintenance && !isAdmin) {
       return fail(new ApiError(503, "maintenance", "The site is under maintenance"));

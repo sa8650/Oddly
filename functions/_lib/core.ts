@@ -14,18 +14,11 @@ export interface Env {
   OTP_TTL_SECONDS?: string;
   APP_URL?: string;
   ENVIRONMENT?: string;
-  SITE_NAME?: string;
   EMAIL_PROVIDER?: string;
   EMAIL_FROM?: string;
   RESEND_API_KEY?: string;
   MAILGUN_API_KEY?: string;
   MAILGUN_DOMAIN?: string;
-  TRANSFERS_ENABLED?: string;
-  SIGNUP_CREDITS_ENABLED?: string;
-  DEFAULT_SIGNUP_CREDITS?: string;
-  MAX_PROMO_CREDITS?: string;
-  MARKET_FEE_BPS?: string;
-  MAINTENANCE_MODE?: string;
   ADMIN_BOOTSTRAP_TOKEN?: string;
   [key: string]: unknown;
 }
@@ -96,11 +89,6 @@ export function clampInt(n: number, min: number, max: number): number {
 export function parseIntSafe(v: unknown, fallback: number): number {
   const n = typeof v === "string" ? parseInt(v, 10) : typeof v === "number" ? v : NaN;
   return Number.isFinite(n) ? n : fallback;
-}
-
-export function boolEnv(v: string | undefined, fallback = false): boolean {
-  if (v === undefined) return fallback;
-  return v === "true" || v === "1" || v === "yes";
 }
 
 export function intEnv(v: string | undefined, fallback: number): number {

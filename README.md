@@ -45,11 +45,12 @@ Prereqs: Node 20+, npm, wrangler.
 
 ```bash
 npm install
+cp wrangler.local.toml.example wrangler.local.toml   # local-only, gitignored
 cp .dev.vars.example .dev.vars      # fill in JWT_SECRET
-npx wrangler d1 migrations apply oddly-db --local
+npm run d1:migrate:local            # local D1 → .wrangler/state (gitignored)
 npm run dev                         # Vite + HMR on :5173
 # In another terminal:
-npx wrangler pages dev dist --port 8788 --persist-to .wrangler/state
+npm run pages:dev                   # Pages Functions + local D1 + local R2 on :8788
 ```
 
 The Vite dev server proxies `/api/*` → `127.0.0.1:8788`, which serves the

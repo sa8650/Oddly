@@ -11,9 +11,9 @@
     "typecheck:frontend": "tsc --noEmit -p tsconfig.json",
     "typecheck:functions": "tsc --noEmit -p tsconfig.functions.json",
     "test:engine": "vitest run --config vitest.engine.config.ts",
-    "pages:dev": "wrangler pages dev dist --binding=$(pwd)/.dev.vars --persist",
-    "d1:migrate:local": "wrangler d1 migrations apply oddly-db --local --persist",
-    "d1:migrate:remote": "wrangler d1 migrations apply oddly-db --remote",
+    "pages:dev": "wrangler pages dev dist --d1 DB=local-DB --r2 R2=local-r2 --persist-to .wrangler/state",
+    "d1:migrate:local": "wrangler d1 migrations apply DB --local --config wrangler.local.toml --persist-to .wrangler/state",
+    "d1:migrate:remote": "wrangler d1 migrations apply DB --remote --config wrangler.production.toml",
     "deploy": "wrangler pages deploy dist"
   },
   "dependencies": {
